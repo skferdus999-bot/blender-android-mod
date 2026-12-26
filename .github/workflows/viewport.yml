@@ -14,11 +14,11 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          cat source/part-* > BMS-Render-Phase3-Source.zip
-          echo "9a8c255a4737d6329d60ccde8fa798095aff342419859965238ee83d646a70d8  BMS-Render-Phase3-Source.zip" | sha256sum -c -
-          unzip -q BMS-Render-Phase3-Source.zip -d project
+          cat source/part-* > BMS-Performance-Phase4-Source.zip
+          echo "9a8c255a4737d6329d60ccde8fa798095aff342419859965238ee83d646a70d8  BMS-Performance-Phase4-Source.zip" | sha256sum -c -
+          unzip -q BMS-Performance-Phase4-Source.zip -d project
           unzip -qo delta.zip -d project
-          rm BMS-Render-Phase3-Source.zip
+          rm BMS-Performance-Phase4-Source.zip
 
       - uses: actions/setup-java@v4
         with:
@@ -36,7 +36,7 @@ jobs:
           source /tmp/bake/bin/activate
           pip install -q numpy==2.2.6 opencv-python-headless==4.11.0.86
           bash tools/prepare_studio.sh
-          zip -qr ../BMS-Render-Phase3-Source.zip .
+          zip -qr ../BMS-Performance-Phase4-Source.zip .
       - name: GLES tests for preview, SSR, light atlas and glass
         working-directory: project
         run: |
@@ -47,23 +47,23 @@ jobs:
       - working-directory: project
         run: |
           bash gradlew :app:assembleDebug --max-workers=2 --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk ../BMS-Render-Phase3-debug.apk
-      - name: Compare color transforms with OCIO
+          cp app/build/outputs/apk/debug/app-debug.apk ../BMS-Performance-Phase4-debug.apk
+      - name: Test adaptive quality and color transforms
         working-directory: project
-        continue-on-error: true
-        run: bash gradlew :app:testDebugUnitTest --tests com.bms.studio.core.render.Phase13ColorTest -x :app:buildHostNative --max-workers=2
+        run: bash gradlew :app:testDebugUnitTest --tests com.bms.studio.core.render.Phase13ColorTest --tests com.bms.studio.core.ViewportProfileTest -x :app:buildHostNative --max-workers=2
       - run: |
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose BMS-Render-Phase3-debug.apk
-          unzip -tq BMS-Render-Phase3-debug.apk
-          unzip -Z1 BMS-Render-Phase3-debug.apk | grep '^lib/arm64-v8a/libbmsnative.so$'
-          unzip -p BMS-Render-Phase3-debug.apk assets/studio.f16 | cmp - project/app/src/main/assets/studio.f16
-          sha256sum BMS-Render-Phase3-debug.apk > SHA256SUMS
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose BMS-Performance-Phase4-debug.apk
+          unzip -tq BMS-Performance-Phase4-debug.apk
+          unzip -Z1 BMS-Performance-Phase4-debug.apk | grep '^lib/arm64-v8a/libbmsnative.so$'
+          unzip -p BMS-Performance-Phase4-debug.apk assets/studio.f16 | cmp - project/app/src/main/assets/studio.f16
+          grep -h "<testsuite " project/app/build/test-results/testDebugUnitTest/TEST-*.xml
+          sha256sum BMS-Performance-Phase4-debug.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: BMS-Render-Phase3
+          name: BMS-Performance-Phase4
           path: |
-            BMS-Render-Phase3-debug.apk
-            BMS-Render-Phase3-Source.zip
+            BMS-Performance-Phase4-debug.apk
+            BMS-Performance-Phase4-Source.zip
             SHA256SUMS
   publish:
     needs: build
@@ -73,7 +73,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: BMS-Render-Phase3
-      - run: gh release create bms-render-phase3-test --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "BMS Render Phase 3 ARM64" --notes "Debug build for device testing." BMS-Render-Phase3-debug.apk BMS-Render-Phase3-Source.zip SHA256SUMS
+          name: BMS-Performance-Phase4
+      - run: gh release create bms-performance-phase4-test --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "BMS Performance Phase 4 ARM64" --notes "Debug build for device testing." BMS-Performance-Phase4-debug.apk BMS-Performance-Phase4-Source.zip SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
