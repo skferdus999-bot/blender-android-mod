@@ -1,0 +1,56 @@
+name: BMS viewport APK
+on:
+  push:
+    branches: [bms-viewport-p01]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cat source/part-* > BMS-Viewport-P01-Source.zip
+          echo "9a8c255a4737d6329d60ccde8fa798095aff342419859965238ee83d646a70d8  BMS-Viewport-P01-Source.zip" | sha256sum -c -
+          unzip -q BMS-Viewport-P01-Source.zip -d project
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - working-directory: project
+        run: |
+          bash gradlew :app:assembleDebug --max-workers=2 --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk ../BMS-Viewport-P01-debug.apk
+      - run: |
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose BMS-Viewport-P01-debug.apk
+          unzip -tq BMS-Viewport-P01-debug.apk
+          unzip -Z1 BMS-Viewport-P01-debug.apk | grep '^lib/arm64-v8a/libbmsnative.so$'
+          sha256sum BMS-Viewport-P01-debug.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BMS-Viewport-P01
+          path: |
+            BMS-Viewport-P01-debug.apk
+            BMS-Viewport-P01-Source.zip
+            SHA256SUMS
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: BMS-Viewport-P01
+      - run: gh release create bms-viewport-p01-test --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "BMS Viewport P01 Android test" --notes "Debug build for device testing." BMS-Viewport-P01-debug.apk BMS-Viewport-P01-Source.zip SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
