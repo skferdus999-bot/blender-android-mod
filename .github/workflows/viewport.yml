@@ -14,11 +14,11 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          cat source/part-* > BMS-Material-Phase2-Source.zip
-          echo "9a8c255a4737d6329d60ccde8fa798095aff342419859965238ee83d646a70d8  BMS-Material-Phase2-Source.zip" | sha256sum -c -
-          unzip -q BMS-Material-Phase2-Source.zip -d project
+          cat source/part-* > BMS-Render-Phase3-Source.zip
+          echo "9a8c255a4737d6329d60ccde8fa798095aff342419859965238ee83d646a70d8  BMS-Render-Phase3-Source.zip" | sha256sum -c -
+          unzip -q BMS-Render-Phase3-Source.zip -d project
           unzip -qo delta.zip -d project
-          rm BMS-Material-Phase2-Source.zip
+          rm BMS-Render-Phase3-Source.zip
 
       - uses: actions/setup-java@v4
         with:
@@ -36,8 +36,8 @@ jobs:
           source /tmp/bake/bin/activate
           pip install -q numpy==2.2.6 opencv-python-headless==4.11.0.86
           bash tools/prepare_studio.sh
-          zip -qr ../BMS-Material-Phase2-Source.zip .
-      - name: GLES preview and GGX tests
+          zip -qr ../BMS-Render-Phase3-Source.zip .
+      - name: GLES tests for preview, SSR, light atlas and glass
         working-directory: project
         run: |
           sudo apt-get update -qq
@@ -47,23 +47,23 @@ jobs:
       - working-directory: project
         run: |
           bash gradlew :app:assembleDebug --max-workers=2 --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk ../BMS-Material-Phase2-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../BMS-Render-Phase3-debug.apk
       - name: Compare color transforms with OCIO
         working-directory: project
         continue-on-error: true
         run: bash gradlew :app:testDebugUnitTest --tests com.bms.studio.core.render.Phase13ColorTest -x :app:buildHostNative --max-workers=2
       - run: |
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose BMS-Material-Phase2-debug.apk
-          unzip -tq BMS-Material-Phase2-debug.apk
-          unzip -Z1 BMS-Material-Phase2-debug.apk | grep '^lib/arm64-v8a/libbmsnative.so$'
-          unzip -p BMS-Material-Phase2-debug.apk assets/studio.f16 | cmp - project/app/src/main/assets/studio.f16
-          sha256sum BMS-Material-Phase2-debug.apk > SHA256SUMS
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose BMS-Render-Phase3-debug.apk
+          unzip -tq BMS-Render-Phase3-debug.apk
+          unzip -Z1 BMS-Render-Phase3-debug.apk | grep '^lib/arm64-v8a/libbmsnative.so$'
+          unzip -p BMS-Render-Phase3-debug.apk assets/studio.f16 | cmp - project/app/src/main/assets/studio.f16
+          sha256sum BMS-Render-Phase3-debug.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: BMS-Material-Phase2
+          name: BMS-Render-Phase3
           path: |
-            BMS-Material-Phase2-debug.apk
-            BMS-Material-Phase2-Source.zip
+            BMS-Render-Phase3-debug.apk
+            BMS-Render-Phase3-Source.zip
             SHA256SUMS
   publish:
     needs: build
@@ -73,7 +73,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: BMS-Material-Phase2
-      - run: gh release create bms-material-phase2-test --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "BMS Material Phase 2 ARM64" --notes "Debug build for device testing." BMS-Material-Phase2-debug.apk BMS-Material-Phase2-Source.zip SHA256SUMS
+          name: BMS-Render-Phase3
+      - run: gh release create bms-render-phase3-test --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "BMS Render Phase 3 ARM64" --notes "Debug build for device testing." BMS-Render-Phase3-debug.apk BMS-Render-Phase3-Source.zip SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
