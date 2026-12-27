@@ -6,7 +6,21 @@ on:
 permissions:
   contents: read
 jobs:
+  verify-edit4:
+    if: github.event.head_commit.message == 'Correct Edit 4 release title and verify assets'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: |
+          gh release edit bms-edit-phase4-test --repo "$GITHUB_REPOSITORY" --title "BMS Edit Phase 4 ARM64"
+          gh release view bms-edit-phase4-test --repo "$GITHUB_REPOSITORY" --json name,assets --jq '.name, .assets[].url'
+          gh release download bms-edit-phase4-test --repo "$GITHUB_REPOSITORY"
+          sha256sum -c SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
   build:
+    if: github.event.head_commit.message != 'Correct Edit 4 release title and verify assets'
     runs-on: ubuntu-22.04
     timeout-minutes: 50
     steps:
@@ -88,6 +102,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: BMS-Edit-Phase4
-      - run: gh release create bms-edit-phase4-test --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "BMS Edit Phase 3 ARM64" --notes "Debug build for device testing." BMS-Edit-Phase4-debug.apk BMS-Edit-Phase4-Source.zip SHA256SUMS
+      - run: gh release create bms-edit-phase4-test --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "BMS Edit Phase 4 ARM64" --notes "Debug build for device testing." BMS-Edit-Phase4-debug.apk BMS-Edit-Phase4-Source.zip SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
