@@ -1,0 +1,30 @@
+name: Deliver verified Phase 13 test build
+on:
+  push:
+    branches: [deliver-phase13-18719]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: bms-properties-phase13-1.87.19
+    steps:
+      - run: |
+          set -euo pipefail
+          gh run download 52307466399 -n BMS-Properties-Phase13-1.87.19
+          cat > verified.sha256 <<'EOF'
+          1c361c7056261c819ec22085c894a1e0997648e2eac2877a3227c37cce37a6bd  BMS-Properties-Phase13-1.87.19-debug.apk
+          7d883eaf59351cb37925c9dc37b12519d887f4cb5da993242e84a1a1ebdccf9c  BMS-Properties-Phase13-1.87.19-Source.zip
+          EOF
+          sha256sum -c verified.sha256
+          gh release create "$TAG" --target 7c806cb534b0c1e459c108c5d8dc37fb7fa7298f --prerelease --title "BMS Properties Phase 13 1.87.19 ARM64 test" --notes "Android ARM64 debug APK and source from run 52307466399. Deform testing build, not final." BMS-Properties-Phase13-1.87.19-debug.apk BMS-Properties-Phase13-1.87.19-Source.zip verified.sha256
+          mkdir check
+          cd check
+          for file in BMS-Properties-Phase13-1.87.19-debug.apk BMS-Properties-Phase13-1.87.19-Source.zip; do
+            curl -fLsS --retry 4 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$file" -o "$file"
+          done
+          sha256sum -c ../verified.sha256
