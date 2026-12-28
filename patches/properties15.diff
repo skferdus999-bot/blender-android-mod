@@ -1,0 +1,1173 @@
+diff -urN before15/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before15/.github/workflows/viewport.yml	2026-12-28 16:17:38.553406234 +0000
++++ current/.github/workflows/viewport.yml	2026-12-28 16:57:10.097837968 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase14-1.87.22
++          name: BMS-Properties-Phase15-1.87.23
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before15/app/build.gradle.kts current/app/build.gradle.kts
+--- before15/app/build.gradle.kts	2026-12-28 16:17:38.548489121 +0000
++++ current/app/build.gradle.kts	2026-12-28 16:57:10.096335432 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 179
+-        versionName = "1.87.22-properties-phase14"
++        versionCode = 180
++        versionName = "1.87.23-properties-phase15"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before15/app/src/main/java/com/bms/studio/MainActivity.kt current/app/src/main/java/com/bms/studio/MainActivity.kt
+--- before15/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-28 16:15:41.310087635 +0000
++++ current/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-28 16:55:00.655925623 +0000
+@@ -360,6 +360,7 @@
+             onTextStudio = { target -> TextStudioDialog(this@MainActivity,ed,target).show() }
+             onPbr={o,role->pbrImport.choose(o,role)}
+             onDensityFile={bytes,callback->densityPicker(bytes,callback)}
++            onFile15={name,bytes,cb->densityPicker(bytes,cb,true,name)}
+             onCache14={callback->densityPicker(null,callback,true)}
+             onPickCameraClip={pickCameraClip(it)};onPickImage = { cb -> pickImage(cb) }; onPickFont = { cb -> pickFont(cb) }; onOpenShaderEditor = { showDock("nodes") }; onOpenGeoEditor = { md -> nodeEditor.geoMod = md; showDock("geo") }; onRender = { renderImage() }; onRenderAnim = { renderAnimation() }
+             onResize = { d -> propsWidth = (propsWidth + d).coerceIn(T.dp(200), (resources.displayMetrics.widthPixels * 0.85f).toInt()); Prefs.setInt(this@MainActivity, "propsWidthDp", (propsWidth / T.dp(1f)).toInt()); layoutViewport() } }
+@@ -1853,12 +1854,12 @@
+     private var densityCallback:((ByteArray)->Unit)?=null
+     private var densityExport:ByteArray?=null
+     private var readingCache14=false
+-    private fun densityPicker(bytes:ByteArray?,callback:(ByteArray)->Unit,cache:Boolean=false){
++    private fun densityPicker(bytes:ByteArray?,callback:(ByteArray)->Unit,cache:Boolean=false,fileName:String="density.vdb"){
+         readingCache14=cache
+         val intent=android.content.Intent(if(bytes==null)android.content.Intent.ACTION_OPEN_DOCUMENT else android.content.Intent.ACTION_CREATE_DOCUMENT)
+         intent.addCategory(android.content.Intent.CATEGORY_OPENABLE)
+         intent.type=if(bytes==null)"*/*" else "application/octet-stream"
+-        if(bytes!=null)intent.putExtra(android.content.Intent.EXTRA_TITLE,"density.vdb")
++        if(bytes!=null)intent.putExtra(android.content.Intent.EXTRA_TITLE,fileName)
+         densityCallback=callback;densityExport=bytes
+         try{startActivityForResult(intent,9731)}catch(e:Exception){densityCallback=null;densityExport=null;toast("No file picker available")}
+     }
+@@ -1874,7 +1875,7 @@
+                 try{
+                     if(bytes!=null){
+                         requireNotNull(contentResolver.openOutputStream(uri,"wt")).use{it.write(bytes)}
+-                        runOnUiThread{toast("OpenVDB exported")}
++                        runOnUiThread{toast(if(forCache)"Export complete" else "OpenVDB exported")}
+                     }else{
+                         val output=java.io.ByteArrayOutputStream()
+                         requireNotNull(contentResolver.openInputStream(uri)).use{input->
+diff -urN before15/app/src/main/java/com/bms/studio/core/Generate12.kt current/app/src/main/java/com/bms/studio/core/Generate12.kt
+--- before15/app/src/main/java/com/bms/studio/core/Generate12.kt	2026-12-28 16:15:41.302870284 +0000
++++ current/app/src/main/java/com/bms/studio/core/Generate12.kt	2026-12-28 16:53:36.615813108 +0000
+@@ -60,6 +60,7 @@
+ 
+     fun defaults(md:Modifier):Modifier {
+         when(md.type){
++            ModType.MULTIRES->{md.p["levels"]=0f;md.p["renderLevels"]=0f;md.p["sculpt"]=0f}
+             ModType.DISPLACE->{md.p["source13"]=1f;md.p["strength"]=1f}
+             ModType.HOOK->md.p["radius"]=0f
+             ModType.SKIN->md.p["join"]=1f
+diff -urN before15/app/src/main/java/com/bms/studio/core/GeoNodes.kt current/app/src/main/java/com/bms/studio/core/GeoNodes.kt
+--- before15/app/src/main/java/com/bms/studio/core/GeoNodes.kt	2026-12-28 11:38:14.883229916 +0000
++++ current/app/src/main/java/com/bms/studio/core/GeoNodes.kt	2026-12-28 16:53:36.618180082 +0000
+@@ -98,7 +98,7 @@
+     fun run(): Mesh {
+         val out = t.groupOutput() ?: throw GeoError("No Group Output node")
+         val g = geoIn(out, 0)
+-        val m = g.mesh.copy(); m.touch(); return m
++        return Nodes15.output(g,t)
+     }
+ 
+     private fun key(n: SNode, o: Int) = n.id.toLong() * 64 + o
+@@ -238,7 +238,7 @@
+     private fun inV(n: SNode, i: Int): Vec3 = single(n, i).v(0)
+ 
+     private fun compute(n: SNode): Geo = when (n.kind) {
+-        NodeKind.G_INPUT -> Geo(input.copy())
++        NodeKind.G_INPUT -> Nodes15.input(input)
+         NodeKind.G_CUBE -> { val s = inV(n, 0); Geo(scaled(Mesh.cube(1f), s)).also { UVOps.forPrimitive("Cube", it.mesh) } }
+         NodeKind.G_GRID -> { val vx = inI(n, 2, 2, 1000); val vy = inI(n, 3, 2, 1000); checkCount(vx.toLong() * vy, n)
+             Geo(scaled(Mesh.grid(vx - 1, vy - 1, 1f), Vec3(inF(n, 0), inF(n, 1), 1f))).also { UVOps.forPrimitive("Grid", it.mesh) } }
+@@ -299,6 +299,7 @@
+             for (i in 0 until c.n) if (sel.b(i)) { if (asFloat) { val x = v.f(i); a[i * 3] = x; a[i * 3 + 1] = x; a[i * 3 + 2] = x } else { val p = v.v(i); a[i * 3] = p.x; a[i * 3 + 1] = p.y; a[i * 3 + 2] = p.z } }
+             map[nm] = a; g } }
+         NodeKind.G_REMOVE_ATTR -> { val g = geoIn(n, 0).copy(); val nm = "n:" + n.str
++            g.mesh.layers.attrs.remove(n.str)
+             if (g.pAttr.remove(nm) == null && g.fAttr.remove(nm) == null && n.str.isNotBlank()) warnings.add("Remove Named Attribute: \"${n.str}\" not found"); g }
+         NodeKind.G_CAPTURE -> { val g = geoIn(n, 0).copy(); val face = n.opt("domain") == 1; val c = Ctx(g, face); val v = field(n, 1, c)
+             val a = FloatArray(c.n * 3); for (i in 0 until c.n) { val p = v.v(i); a[i * 3] = p.x; a[i * 3 + 1] = p.y; a[i * 3 + 2] = p.z }
+diff -urN before15/app/src/main/java/com/bms/studio/core/Mesh.kt current/app/src/main/java/com/bms/studio/core/Mesh.kt
+--- before15/app/src/main/java/com/bms/studio/core/Mesh.kt	2026-12-28 11:42:51.272377050 +0000
++++ current/app/src/main/java/com/bms/studio/core/Mesh.kt	2026-12-28 16:53:36.617647496 +0000
+@@ -11,6 +11,7 @@
+     internal var volume12:Volume12.Grid?=null
+     internal var strokes12:List<List<Vec3>>?=null
+     internal var strokeSlots:IntArray?=null
++    internal val strokeAlpha15=HashMap<Int,Float>()
+     internal var strokeWidths:FloatArray?=null
+     val verts = ArrayList<Vec3>()
+     val faces = ArrayList<IntArray>()
+@@ -74,7 +75,7 @@
+     fun touchPositions() { customNormals=null; version++; if(hasPolygons)cachedTris=null }
+     private var hasPolygons=false
+ 
+-    fun copy(): Mesh { val m = Mesh(); m.verts.addAll(verts); faces.forEach { m.faces.add(it.clone()) }; m.smooth = smooth
++    fun copy(): Mesh { val m = Mesh(); m.strokeAlpha15.putAll(strokeAlpha15);m.strokes12=strokes12;m.strokeWidths=strokeWidths?.clone();m.strokeSlots=strokeSlots?.clone();m.volume12=volume12;m.verts.addAll(verts); faces.forEach { m.faces.add(it.clone()) }; m.smooth = smooth
+         copyAttrs(this, m)
+         m.looseEdges.addAll(looseEdges); m.selV.addAll(selV); m.selE.addAll(selE); m.selF.addAll(selF); return m }
+     /** Replace all content of this mesh with another (keeps object identity for linked data). */
+diff -urN before15/app/src/main/java/com/bms/studio/core/Modifiers.kt current/app/src/main/java/com/bms/studio/core/Modifiers.kt
+--- before15/app/src/main/java/com/bms/studio/core/Modifiers.kt	2026-12-28 16:32:05.683100275 +0000
++++ current/app/src/main/java/com/bms/studio/core/Modifiers.kt	2026-12-28 16:53:36.614339797 +0000
+@@ -17,6 +17,8 @@
+ private fun lattice20()=(0..2).flatMap{i->val label="UVW"[i];listOf(PSpec("res$i","Resolution $label",3f,1f,2f,32f,true),choice5("interp$i","Interpolation $label","Linear","Cardinal","B-Spline","Catmull-Rom"))}
+ private fun timing14(mesh:Boolean=false)=listOf(if(mesh)choice5("time","Time","Frame","Seconds","Factor") else choice5("time","Time","Frame","Seconds"),PSpec("start","Start Offset",0f),PSpec("speed","Frame Scale",1f),PSpec("override","Override Time",0f,toggle=true),PSpec("eval","Evaluation Time",0f))
+ private fun strokeWeight14()=listOf(PSpec("output","Output Group (0 New)",0f,1f,0f,999f,true),unit("minimum","Minimum",0f),PSpec("multiply","Multiply",0f,toggle=true),PSpec("invert","Invert",0f,toggle=true),PSpec("slot","Material (0 All)",0f,1f,0f,999f,true))
++private fun slot15()=PSpec("slot","Material (0 All)",0f,1f,0f,999f,true)
++private fun obstacle15()=listOf(choice5("shape","Shape","Box","Sphere"),PSpec("thickness","Thickness",.02f,.01f,0f),unit("bounce","Bounce",.3f),unit("friction","Friction",.3f))
+ private fun mask14()=listOf(PSpec("mask14","Influence Group",0f,1f,0f,999f,true),PSpec("flip14","Invert Influence",0f,toggle=true))
+ private fun mix14()=listOf(choice5("mix14","Mix Mode","Replace","Add","Subtract","Multiply"),unit("factor","Mix Factor",1f))+mask14()
+ private fun weights14()=listOf(PSpec("normalize14","Normalize",0f,toggle=true),choice5("mapping14","Mask Mapping","Local","UV"),choice5("channel14","Mask Channel","Intensity","Red","Green","Blue","Alpha"))
+@@ -116,7 +118,9 @@
+     HOOK("Hook","grab",true,"Local center and offset or a control object with a saved rest transform",xyz("c","Center")+xyz("d","Offset")+listOf(unit("strength","Strength",1f),PSpec("radius","Radius",1f,0.1f,0f),choice5("falloff","Falloff","Constant","Smooth","Sphere","Linear","Sharp","Root","Inverse Square","None","Custom"),vg())+curve20()),
+     LAPLACIAN_SMOOTH("Laplacian Smooth","smooth",true,null,listOf(PSpec("lambda","Lambda",0.05f,0.01f,-1f,1f),PSpec("border","Border",0.05f,0.01f,-1f,1f),iterations5(),PSpec("preserve","Preserve Volume",1f,toggle=true))+deformWeights()+listOf("X","Y","Z").map{PSpec(it,it,1f,toggle=true)}),
+     CORRECTIVE_SMOOTH("Corrective Smooth","smooth",true,"Local smoothing correction",listOf(unit("factor","Factor"),iterations5(),PSpec("boundary","Boundary Only",0f,toggle=true),PSpec("pin","Pin Boundaries",0f,toggle=true),PSpec("lengthWeight","Length Weight",0f,toggle=true),PSpec("restore","Restore Detail",0f,toggle=true),PSpec("detail","Detail Scale",1f,.1f,0f,10f))+deformWeights()),
+-    MULTIRES("Multiresolution","subsurf",true,"Build editable levels from the first modifier, then edit in Sculpt > High Poly.",listOf(PSpec("levels","Levels Viewport",1f,1f,0f,4f,true),PSpec("renderLevels","Render",2f,1f,0f,4f,true))),
++    MULTIRES("Multiresolution","subsurf",true,"Use the level controls below. Reshape needs matching vertex order.",listOf(
++        PSpec("levels","Viewport",1f,1f,0f,6f,true),PSpec("sculpt","Sculpt",1f,1f,0f,6f,true),PSpec("renderLevels","Render",2f,1f,0f,6f,true),
++        PSpec("strength","Displacement",1f,.05f,-10f,10f),PSpec("sculptBase","Sculpt Base Mesh",0f,toggle=true),PSpec("creases","Use Creases",1f,toggle=true),PSpec("boundary","Keep Corners",0f,toggle=true))),
+     UV_PROJECT("UV Project","uv",true,"Choose up to ten projectors. Faces use the best aligned projector.",listOf(PSpec("count14","Projectors",1f,1f,1f,10f,true),PSpec("aspect","Aspect X / Y",1f,.1f,.01f,100f),choice5("plane","Plane","XY","XZ","YZ"),PSpec("scale","Scale",.5f),PSpec("u","Offset U",0f),PSpec("v","Offset V",0f),PSpec("angle","Rotation",0f,5f))+uv14()),
+     UV_WARP("UV Warp","uv",true,null,listOf(PSpec("u","Offset U",0f),PSpec("v","Offset V",0f),PSpec("scale","Scale",1f),PSpec("angle","Rotation",0f,5f))+uv14()),
+     WEIGHT_EDIT("Vertex Weight Edit","vpaint",true,null,listOf(vg(1),PSpec("gain","Gain",1f),PSpec("offset","Offset",0f),PSpec("invert","Invert",0f,toggle=true))+fall14()),
+@@ -162,6 +166,18 @@
+     STROKE_TIME("Stroke Time","clock",true,"Place after a keyed drawing",listOf(choice5("play","Mode","Normal","Reverse","Fixed","Ping Pong"),PSpec("first","Start",1f,1f,-100000f,100000f,true),PSpec("last","End",250f,1f,-100000f,100000f,true),PSpec("rate","Scale",1f),PSpec("offset","Offset",0f,1f,-100000f,100000f,true),PSpec("fixed","Fixed Frame",1f,1f,-100000f,100000f,true),PSpec("loop","Loop",1f,toggle=true))),
+     STROKE_PROXIMITY("Stroke Weight Proximity","vpaint",true,null,strokeWeight14()+listOf(PSpec("near","Start",0f),PSpec("far","End",1f))),
+     STROKE_ANGLE("Stroke Weight Angle","vpaint",true,null,strokeWeight14()+listOf(choice5("axis","Axis","X","Y","Z"),PSpec("angle","Angle",0f,5f))),
++    GP_DASH("Stroke Dash","curve",true,"Segment lengths are point counts",listOf(PSpec("dash","Dash",3f,1f,2f,9999f,true),PSpec("gap","Gap",2f,1f,0f,9999f,true),PSpec("offset","Offset",0f,1f,-9999f,9999f,true),PSpec("radius","Radius",1f,.05f,.001f,100f),PSpec("cyclic","Cyclic",0f,toggle=true),slot15())),
++    STROKE_HSV("Stroke Hue / Saturation","vpaint",true,null,listOf(unit("hue","Hue"),PSpec("sat","Saturation",1f,.05f,0f,2f),PSpec("value","Value",1f,.05f,0f,2f),unit("factor","Influence",1f),slot15())),
++    STROKE_TINT("Stroke Tint","vpaint",true,null,listOf(unit("r","Red",1f),unit("g","Green",.3f),unit("b","Blue",0f),unit("factor","Influence",1f),PSpec("gradient","Gradient",0f,toggle=true),PSpec("radius","Radius",1f,.1f,.001f),slot15())),
++    STROKE_OPACITY("Stroke Opacity","vpaint",true,null,listOf(PSpec("factor","Opacity",1f,.05f,0f,2f),PSpec("uniform","Uniform",0f,toggle=true),slot15())),
++    COLLISION("Collision","mesh",true,"Obstacle for particles, cloth and fluid",obstacle15()),
++    PARTICLE_INSTANCE("Particle Instance","particles",true,"Instance this mesh on an emitter",listOf(PSpec("system","Particle System",1f,1f,1f,999f,true),unit("amount","Amount",1f),unit("offset","Offset",0f),PSpec("size","Scale",1f,.05f,.001f),PSpec("particleSize","Use Particle Size",1f,toggle=true),choice5("axis","Axis","X","Y","Z"),PSpec("rotation","Rotation",0f,5f))),
++    FLUID("Fluid","wave",true,"BMS particle and density solver. Limit resolution for mobile playback.",listOf(
++        choice5("role","Type","Domain","Flow","Effector"),choice5("kind","Domain Type","Liquid","Gas"),
++        PSpec("resolution","Resolution",24f,1f,8f,40f,true),PSpec("samples","Flow Samples",5f,1f,2f,8f,true),
++        PSpec("start","Start",1f,1f,-10000f,10000f,true),PSpec("duration","Frames",120f,1f,1f,250f,true),
++        PSpec("speed","Time Scale",1f,.1f,.01f,4f),unit("viscosity","Viscosity",.1f),PSpec("turbulence","Turbulence",2f,.1f,0f,30f),
++        PSpec("vx","Velocity X",0f),PSpec("vy","Velocity Y",0f),PSpec("vz","Velocity Z",0f),PSpec("threshold","Surface Threshold",.35f,.01f,.01f,2f))+obstacle15()),
+     GP_OUTLINE("Stroke Outline","curve",true,null,listOf(PSpec("thickness","Thickness",.05f,.005f,.0001f)));
+ 
+ }
+@@ -188,7 +204,7 @@
+     var offsetRef = 0L
+     var ref = 0L
+     operator fun get(k: String): Float = p[k] ?: type.specs.firstOrNull { it.key == k }?.def ?: 0f
+-    fun signature(selfId: Long = 0L): String = "cache"+System.identityHashCode(cache14)+"tex$texture13."+ImageLib.get(texture13)?.version+System.identityHashCode(binding).toString()+(drawing?.let{"draw"+it.version+"@"+(GeoContext.scene()?.frame?:1)}?:"")+System.identityHashCode(vdbData).toString()+Generate12.dependencies(this,selfId) + (if (type == ModType.ARMATURE) armDep(selfId) else "") + (if (type == ModType.BOOLEAN || type==ModType.VOLUME_TO_MESH || type==ModType.MESH_TO_VOLUME) boolDep(selfId) else "") + (if (type in Cache14.types || type in Stroke14.types || type == ModType.STROKE_NOISE || type == ModType.GP_BUILD || type == ModType.WAVE || type == ModType.BUILD || type==ModType.SOFT_BODY || type==ModType.MESH_DEFORM || type==ModType.SURFACE_DEFORM || type==ModType.EXPLODE || type==ModType.OCEAN) "f" + (GeoContext.scene()?.frame ?: 1) else "") + (if (type == ModType.SHRINKWRAP || type in Stack5.targets) boolDep(selfId) else "") + (if (type == ModType.CLOTH || type == ModType.PARTICLES) Physics.depKey(GeoContext.scene(), selfId) + "r$ref" else "") + type.name + render + cage + show + showEdit + p.entries.joinToString(",") { it.key + "=" + it.value } +
++    fun signature(selfId: Long = 0L): String = Simulation15.signature(this,selfId)+"cache"+System.identityHashCode(cache14)+"tex$texture13."+ImageLib.get(texture13)?.version+System.identityHashCode(binding).toString()+(drawing?.let{"draw"+it.version+"@"+(GeoContext.scene()?.frame?:1)}?:"")+System.identityHashCode(vdbData).toString()+Generate12.dependencies(this,selfId) + (if (type == ModType.ARMATURE) armDep(selfId) else "") + (if (type == ModType.BOOLEAN || type==ModType.VOLUME_TO_MESH || type==ModType.MESH_TO_VOLUME) boolDep(selfId) else "") + (if (type in Cache14.types || type in Stroke14.types || type == ModType.STROKE_NOISE || type == ModType.GP_BUILD || type == ModType.WAVE || type == ModType.BUILD || type==ModType.SOFT_BODY || type==ModType.MESH_DEFORM || type==ModType.SURFACE_DEFORM || type==ModType.EXPLODE || type==ModType.OCEAN) "f" + (GeoContext.scene()?.frame ?: 1) else "") + (if (type == ModType.SHRINKWRAP || type in Stack5.targets) boolDep(selfId) else "") + (if (type == ModType.CLOTH || type == ModType.PARTICLES) Physics.depKey(GeoContext.scene(), selfId) + "r$ref" else "") + type.name + render + cage + show + showEdit + p.entries.joinToString(",") { it.key + "=" + it.value } +
+         (tree?.let { "T" + System.identityHashCode(it) + "v" + it.version + GeoNodes.depKey(it) } ?: "")
+     fun copy(): Modifier = Modifier(type, name).also { it.render=render;it.cage=cage;it.show = show; it.showEdit = showEdit; it.expanded = expanded; it.p.putAll(p); it.tree = tree?.copy(); it.ref = ref; it.offsetRef = offsetRef;it.cache14=cache14;it.projectors14=projectors14.clone();it.texture13=texture13;it.binding=binding;it.drawing=drawing?.copy();it.vdbData=vdbData;it.startCap=startCap;it.endCap=endCap }
+     private fun boolDep(selfId: Long): String {
+@@ -232,7 +248,7 @@
+                 val strokePass=m.strokes12!=null && md.type in Drawing20.shared
+                 val r = if(md.type in Strokes12.types && clocks.isNotEmpty())Strokes12.evaluate(m,md,drawingTime) else if(strokePass)Drawing20.apply(m,md) else if(md.type==ModType.BOOLEAN)boolean(m,md,previousBoolean) else apply(m,md)
+                 previousBoolean=md.type==ModType.BOOLEAN && r!=null
+-                if (r != null) { m = r; if (!strokePass && md.type !in Cache14.types && md.type !in Drawing20.tools && md.type!=ModType.VOLUME_DISPLACE && md.type != ModType.GEOMETRY_NODES && md.type !in Strokes12.types && md.type!=ModType.MESH_TO_VOLUME && md.type!=ModType.VOLUME_TO_MESH) {
++                if (r != null) { m = r; if (!strokePass && md.type !in setOf(ModType.MULTIRES,ModType.PARTICLE_INSTANCE,ModType.FLUID) && md.type !in Cache14.types && md.type !in Drawing20.tools && md.type!=ModType.VOLUME_DISPLACE && md.type != ModType.GEOMETRY_NODES && md.type !in Strokes12.types && md.type!=ModType.MESH_TO_VOLUME && md.type!=ModType.VOLUME_TO_MESH) {
+                     // Preserve explicit per-corner data supplied by generators across generic remapping.
+                     val exact=md.type==ModType.WIREFRAME || md.type==ModType.ARRAY || md.type==ModType.TRIANGULATE || md.type==ModType.MIRROR
+                     val uv=if(exact && m.hasUV())m.uv else null
+@@ -279,7 +295,7 @@
+             if (edges.isNotEmpty()) { MeshSel.setEdges(m, edges); MeshOps.dissolveEdges(m) }
+             null } }
+         ModType.GEOMETRY_NODES -> { val w = ArrayList<String>()
+-            try { GeoNodes.evaluate(m, md.tree, w).also { if (w.isNotEmpty()) md.lastError = "Warning: " + w.joinToString("; ") } }
++            try { md.cache14?.let{Nodes15.restore(it)} ?: GeoNodes.evaluate(m, md.tree, w).also { if (w.isNotEmpty()) md.lastError = "Warning: " + w.joinToString("; ") } }
+             catch (e: GeoError) { md.lastError = e.message; null } }
+         ModType.ARMATURE -> { armature(m, md); null }
+         ModType.CLOTH -> { Physics.cloth(m, md); null }
+@@ -329,6 +345,10 @@
+         ModType.SHRINKWRAP -> { shrinkwrap(m, md); null }
+         ModType.REMESH -> ModifiersP5.remesh(m, md["voxel"], md["mode"].toInt() == 1).also { it.smooth = md["smooth"] > 0.5f }
+         ModType.MESH_TO_VOLUME,ModType.VOLUME_TO_MESH->Volume12.evaluate(m,md)
++        ModType.FLUID->md.cache14?.let{Nodes15.restore(it)}?:Simulation15.fluid(m,md)
++        ModType.COLLISION->null
++        ModType.PARTICLE_INSTANCE->Simulation15.particleInstance(m,md)
++        in Stroke15.colorTypes->{Stroke15.color(m,md);null}
+         in Cache14.types->Cache14.apply(m,md)
+         in Stroke14.types->{Stroke14.apply(m,md);null}
+         in Drawing20.tools->Drawing20.apply(m,md)
+diff -urN before15/app/src/main/java/com/bms/studio/core/Multi15.kt current/app/src/main/java/com/bms/studio/core/Multi15.kt
+--- before15/app/src/main/java/com/bms/studio/core/Multi15.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Multi15.kt	2026-12-28 16:50:13.435528576 +0000
+@@ -0,0 +1,147 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++import java.io.*
++import kotlin.math.*
++
++internal object Multi15 {
++    const val MAX=6
++    data class Detail(val hash:Int,val delta:List<Vec3>)
++    fun read(data:ByteArray?):Map<Int,Detail>{
++        if(data==null)return emptyMap()
++        return DataInputStream(ByteArrayInputStream(data)).use{r->
++            require(r.readInt()==0x424d5335){"Invalid BMS displacement file"}
++            val result=linkedMapOf<Int,Detail>()
++            val levels=r.readInt()
++            require(levels in 0..MAX)
++            repeat(levels){
++                val level=r.readInt();val hash=r.readInt();val n=r.readInt()
++                require(level in 1..MAX && level !in result && n in 1..300000 && n*12<=r.available())
++                fun component()=r.readFloat().also{require(it.isFinite())}
++                result[level]=Detail(hash,List(n){Vec3(component(),component(),component())})
++            }
++            require(r.available()==0)
++            result
++        }
++    }
++    fun pack(data:Map<Int,Detail>):ByteArray?{
++        if(data.isEmpty())return null
++        val bytes=ByteArrayOutputStream()
++        DataOutputStream(bytes).use{out->
++            out.writeInt(0x424d5335);out.writeInt(data.size)
++            for((level,detail) in data){
++                out.writeInt(level);out.writeInt(detail.hash);out.writeInt(detail.delta.size)
++                for(v in detail.delta){out.writeFloat(v.x);out.writeFloat(v.y);out.writeFloat(v.z)}
++            }
++        }
++        require(bytes.size()<=16777216){"Displacements exceed 16 MiB"}
++        return bytes.toByteArray()
++    }
++    fun total(d:Modifier)=maxOf(d["total"].toInt(),d["levels"].toInt(),d["renderLevels"].toInt(),d["sculpt"].toInt()).coerceIn(0,MAX)
++    fun mode(d:Modifier,level:Int)=d.p["method$level"]?.toInt()?:0
++    fun build(base:Mesh,d:Modifier,level:Int,history:MutableList<Mesh>?=null,details:Map<Int,Detail> = read(d.cache14)):Mesh{
++        require(level in 0..MAX)
++        var m=base
++        history?.add(base)
++        for(k in 1..level){
++            val method=mode(d,k)
++            val input=if(d["creases"]<.5f && m.crease.isNotEmpty())m.copy().also{it.crease.clear()} else m
++            val next=HighPoly.subdivide(input,method==0)
++            if(method==2){
++                val normals=m.vertexNormals()
++                val topo=Topo(m)
++                for(i in m.verts.indices){
++                    val ns=topo.vertNbr[i]
++                    if(ns.isNotEmpty()){
++                        val delta=ns.fold(Vec3.ZERO){s,j->s+m.verts[j]}/ns.size.toFloat()-m.verts[i]
++                        val n=normals[i]
++                        next.verts[i]=m.verts[i]+(delta-n*delta.dot(n))*.25f
++                    }
++                }
++            }
++            if(d["boundary"]>.5f && method==0){
++                val topo=Topo(m)
++                for(i in m.verts.indices)if(topo.vertFaces[i].size==1)next.verts[i]=m.verts[i]
++            }
++            details[k]?.let{detail->
++                require(detail.hash==Bind13.hash(next) && next.verts.size==detail.delta.size){"Topology changed. Restore the original mesh or clear displacements."}
++                for(i in next.verts.indices)next.verts[i]+=detail.delta[i]*d["strength"]
++            }
++            next.touch()
++            history?.add(next)
++            m=next
++        }
++        return m
++    }
++    fun reshape(base:Mesh,d:Modifier,level:Int,source:Mesh):ByteArray?{
++        require(level>0){"Choose a level above zero"}
++        val data=read(d.cache14).toMutableMap()
++        data.remove(level)
++        val reference=build(base,d,level,null,data)
++        require(source.verts.size==reference.verts.size && MeshAttr.sameTopology(source,reference)){"Reshape needs matching vertex order and faces"}
++        data[level]=Detail(Bind13.hash(reference),List(reference.verts.size){source.verts[it]-reference.verts[it]})
++        return pack(data)
++    }
++    fun levels(base:Mesh,d:Modifier):SculptLevels{
++        val history=mutableListOf<Mesh>()
++        val count=total(d)
++        require(count>0){"Subdivide first"}
++        build(base.copy(),d,count,history)
++        val levels=SculptLevels(history,count)
++        levels.select(history.last(),if(d["sculptBase"]>.5f)0 else d["sculpt"].toInt().coerceIn(0,count))
++        return levels
++    }
++    // BMS Catmull-Clark writes the old vertex, next edge, face center and previous edge per quad.
++    fun lower(m:Mesh):Mesh{
++        require(m.faces.isNotEmpty() && m.faces.all{it.size==4}){"Expected a subdivided quad surface"}
++        val coarse=Mesh()
++        val old=m.faces.map{it[0]}.distinct().sorted()
++        require(old.indices.all{old[it]==it} && old.size<m.verts.size){"Unsupported vertex order"}
++        coarse.verts.addAll(m.verts.take(old.size))
++        val groups=m.faces.indices.groupBy{m.faces[it][2]}
++        val uv=if(m.hasUV())arrayListOf<FloatArray>() else null
++        val materials=ArrayList<Int>()
++        for(rows in groups.values){
++            require(rows.size>=3 && rows.indices.all{m.faces[rows[it]][1]==m.faces[rows[(it+1)%rows.size]][3]}){"Invalid subdivision rings"}
++            coarse.faces.add(rows.map{m.faces[it][0]}.toIntArray())
++            uv?.add(FloatArray(rows.size*2){m.uv!![rows[it/2]][it%2]})
++            materials.add(m.matOf(rows.first()))
++        }
++        coarse.smooth=m.smooth
++        coarse.uv=uv
++        if(m.faceMat!=null)coarse.faceMat=materials.toIntArray()
++        for(g in m.groups)coarse.groups.add(VGroup(g.name,g.w.copyOf(old.size)))
++        coarse.mask=m.mask?.copyOf(old.size)
++        coarse.vcol=m.vcol?.copyOf(old.size*3)
++        require(MeshAttr.sameTopology(ModStack.subdivide(coarse,false),m)){"Cannot rebuild this topology"}
++        return coarse
++    }
++    fun rebuild(input:Mesh,count:Int):Pair<Mesh,Modifier>{
++        val chain=mutableListOf(input)
++        while(chain.size<=count){
++            val next=try{lower(chain.last())}catch(e:IllegalArgumentException){if(chain.size==1)throw e else break}
++            chain.add(next)
++        }
++        chain.reverse()
++        val d=Modifier(ModType.MULTIRES)
++        val n=chain.lastIndex
++        for(key in listOf("levels","sculpt","renderLevels","total"))d.p[key]=n.toFloat()
++        val details=linkedMapOf<Int,Detail>()
++        for(i in 1..n){
++            val ref=HighPoly.subdivide(chain[i-1])
++            val target=chain[i]
++            details[i]=Detail(Bind13.hash(ref),List(ref.verts.size){target.verts[it]-ref.verts[it]})
++        }
++        d.cache14=pack(details)
++        return chain.first() to d
++    }
++    fun applyBase(input:Mesh,d:Modifier):Pair<Mesh,ByteArray?>{
++        val level=total(d)
++        require(level>0)
++        val fine=build(input,d,level)
++        val updated=input.copy()
++        for(i in updated.verts.indices)updated.verts[i]=fine.verts[i]
++        updated.touch()
++        val flat=d.copy().also{it.cache14=null;it.p["strength"]=1f}
++        return updated to reshape(updated,flat,level,fine)
++    }
++}
+diff -urN before15/app/src/main/java/com/bms/studio/core/Nodes15.kt current/app/src/main/java/com/bms/studio/core/Nodes15.kt
+--- before15/app/src/main/java/com/bms/studio/core/Nodes15.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Nodes15.kt	2026-12-28 16:50:54.825887337 +0000
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++
++import org.json.JSONObject
++import java.io.ByteArrayOutputStream
++import java.util.zip.GZIPInputStream
++import java.util.zip.GZIPOutputStream
++
++internal object Nodes15 {
++    val names=listOf("Pass Through","Transform","Subdivision Surface","Grid","Scatter Icospheres","Extrude Faces","Triangulate","Bounding Box")
++    fun preset(index:Int):NodeTree{
++        val t=NodeTree()
++        val input=t.add(NodeKind.G_INPUT,-620f,0f)
++        val output=t.add(NodeKind.G_OUTPUT,380f,0f)
++        fun link(a:SNode,b:SNode,socket:Int=0){
++            val err=t.connect(a.id,0,b.id,socket)
++            require(err==null){err?:"Invalid connection"}
++        }
++        val end=when(index){
++            0->input
++            3->t.add(NodeKind.G_GRID,-120f,0f)
++            4->{
++                val points=t.add(NodeKind.G_DISTRIBUTE,-380f,0f)
++                val ico=t.add(NodeKind.G_ICOSPHERE,-380f,270f)
++                ico.input(0)[0]=.04f
++                val inst=t.add(NodeKind.G_INSTANCE,-110f,0f)
++                link(input,points);link(points,inst);link(ico,inst,2)
++                val join=t.add(NodeKind.G_JOIN,140f,0f)
++                link(input,join);link(inst,join,1)
++                join
++            }
++            else->{
++                val kind=when(index){1->NodeKind.G_TRANSFORM;2->NodeKind.G_SUBSURF;5->NodeKind.G_EXTRUDE;6->NodeKind.G_TRIANGULATE;else->NodeKind.G_BOUNDS}
++                t.add(kind,-80f,0f).also{link(input,it)}
++            }
++        }
++        link(end,output)
++        return t
++    }
++    fun input(mesh:Mesh):Geo{
++        val g=Geo(mesh.copy())
++        for((name,attr) in mesh.layers.attrs){
++            val field=if(attr.domain==0 || attr.domain==2)attr else attr.convert(mesh,0,attr.type)
++            val map=if(field.domain==2)g.fAttr else g.pAttr
++            val count=MeshLayers.size(mesh,field.domain)
++            if(field.values.size==count*field.width)map["n:"+name]=if(field.width==3)field.values.clone() else FloatArray(count*3){field.values[it/3]}
++        }
++        for(group in mesh.groups)g.pAttr.putIfAbsent("n:"+group.name,FloatArray(mesh.verts.size*3){group.w.getOrElse(it/3){0f}})
++        return g
++    }
++    fun output(g:Geo,tree:NodeTree):Mesh{
++        val m=g.mesh.copy()
++        val stored=tree.nodes.filter{it.kind==NodeKind.G_STORE_ATTR}.associateBy{it.str}
++        for((domain,map) in listOf(0 to g.pAttr,2 to g.fAttr)){
++            val n=MeshLayers.size(m,domain)
++            for((key,values) in map){
++                if(!key.startsWith("n:") || values.size!=n*3)continue
++                val name=key.substring(2)
++                if(name.isBlank())continue
++                val node=stored[name]
++                if(node==null && (name in m.layers.attrs || m.groups.any{it.name==name}))continue
++                val vector=node?.opt("type")==1
++                m.layers.attrs[name]=MeshLayers.Field(domain,if(vector)3 else 0,if(vector)values.clone() else FloatArray(n){values[it*3]})
++            }
++        }
++        m.touch()
++        return m
++    }
++    fun snapshot(mesh:Mesh):ByteArray{
++        val bytes=ProjectIO.meshToJson(mesh).toString().toByteArray()
++        require(bytes.size<=33554432){"Lower mesh resolution before baking"}
++        val out=ByteArrayOutputStream()
++        GZIPOutputStream(out).use{it.write(bytes)}
++        return out.toByteArray().also{require(it.size<=16777216){"Bake exceeds 16 MiB"}}
++    }
++    fun restore(bytes:ByteArray):Mesh{
++        val out=ByteArrayOutputStream()
++        GZIPInputStream(bytes.inputStream()).use{stream->
++            val buf=ByteArray(16384)
++            while(true){
++                val n=stream.read(buf)
++                if(n<0)break
++                require(out.size()+n<=33554432){"Invalid geometry bake"}
++                out.write(buf,0,n)
++            }
++        }
++        return ProjectIO.meshFromJson(JSONObject(String(out.toByteArray(),Charsets.UTF_8)))
++    }
++}
+diff -urN before15/app/src/main/java/com/bms/studio/core/Physics.kt current/app/src/main/java/com/bms/studio/core/Physics.kt
+--- before15/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-28 11:38:14.881778796 +0000
++++ current/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-28 16:53:36.620304099 +0000
+@@ -80,10 +80,10 @@
+         for (i in 0..7) { val c = M4.transformPoint(w, Vec3(if (i and 1 != 0) b.x else a.x, if (i and 2 != 0) b.y else a.y, if (i and 4 != 0) b.z else a.z)); lo = lo.min(c); hi = hi.max(c) }
+         return lo to hi
+     }
+-    fun colliders(s: Scene, exclude: Long): List<Collider> = s.objects.filter { it.collision != null && it.id != exclude && s.isVisible(it) }.mapNotNull { o ->
+-        val c = o.collision!!; worldBounds(s, o)?.let { (lo, hi) -> Collider(o.id, c.shape, lo, hi, c.bounce, c.friction, c.thickness) } }
+-    fun colliderKey(s: Scene, exclude: Long): String = s.objects.filter { it.collision != null && it.id != exclude }.joinToString(";") { o ->
+-        o.id.toString() + o.collision!!.sig() + s.worldMatrix(o).contentToString() + (o.baseMesh()?.version ?: 0) }
++    fun colliders(s: Scene, exclude: Long): List<Collider> = s.objects.filter { Simulation15.collider(it)!=null && it.id != exclude && s.isVisible(it) }.mapNotNull { o ->
++        val c = Simulation15.collider(o)?:return@mapNotNull null; worldBounds(s, o)?.let { (lo, hi) -> Collider(o.id, c.shape, lo, hi, c.bounce, c.friction, c.thickness) } }
++    fun colliderKey(s: Scene, exclude: Long): String = s.objects.filter { Simulation15.collider(it)!=null && it.id != exclude }.joinToString(";") { o ->
++        o.id.toString() + Simulation15.collider(o)?.sig() + s.worldMatrix(o).contentToString() + (o.baseMesh()?.version ?: 0) }
+     private fun dtSub(s: Scene) = 1f / max(1, s.fps) / max(1, s.substeps)
+ 
+     // ------------------------------------------------------------------ rigid bodies
+diff -urN before15/app/src/main/java/com/bms/studio/core/ProjectIO.kt current/app/src/main/java/com/bms/studio/core/ProjectIO.kt
+--- before15/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-28 16:15:41.304610572 +0000
++++ current/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-28 16:53:36.617174159 +0000
+@@ -287,7 +287,7 @@
+                     require(text.length<=22369624){"VDB payload too large"}
+                     md.vdbData=com.bms.studio.core.py.B64.decode(text.toByteArray(Charsets.US_ASCII),false)
+                 }
+-                if(type in Cache14.types && mj.has("cache14")){
++                if((type in Cache14.types || type==ModType.MULTIRES || type==ModType.GEOMETRY_NODES || type==ModType.FLUID) && mj.has("cache14")){
+                     val packed=mj.getString("cache14")
+                     require(packed.length<=22369624){"Cache too large"}
+                     md.cache14=com.bms.studio.core.py.B64.decode(packed.toByteArray(Charsets.US_ASCII),false)
+diff -urN before15/app/src/main/java/com/bms/studio/core/Simulation15.kt current/app/src/main/java/com/bms/studio/core/Simulation15.kt
+--- before15/app/src/main/java/com/bms/studio/core/Simulation15.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Simulation15.kt	2026-12-28 16:53:36.620741451 +0000
+@@ -0,0 +1,167 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++import kotlin.math.*
++
++internal object Simulation15 {
++    fun signature(d:Modifier,id:Long):String{
++        if(d.type!=ModType.PARTICLE_INSTANCE && d.type!=ModType.FLUID && d.type!=ModType.STROKE_TINT)return ""
++        val s=GeoContext.scene()?:return d.ref.toString()
++        return buildString{
++            append(d.ref).append(s.frame).append(s.fps).append(s.gravity)
++            for(o in s.objects)if(o.id==id || o.id==d.ref || d.type==ModType.FLUID && (o.collision!=null || o.modifiers.any{it.type==ModType.COLLISION || it.type==ModType.FLUID})){
++                append(o.id).append(s.worldMatrix(o).contentToString()).append(o.mesh?.version).append(o.visible)
++                append(o.collision?.sig())
++                for(md in o.modifiers)append(md.type).append(md.show).append(md.p)
++            }
++        }
++    }
++    fun collider(o:SceneObject):Collision?{
++        val md=o.modifiers.lastOrNull{it.show && (it.type==ModType.COLLISION || it.type==ModType.FLUID && it["role"]==2f)}?:return o.collision
++        return Collision().apply{
++            shape=if(md["shape"]>.5f)CShape.SPHERE else CShape.BOX
++            thickness=md["thickness"];bounce=md["bounce"];friction=md["friction"]
++        }
++    }
++    fun particleInstance(m:Mesh,d:Modifier):Mesh{
++        val s=requireNotNull(GeoContext.scene())
++        val owner=requireNotNull(s.byId(GeoContext.current()))
++        val source=requireNotNull(s.byId(d.ref)){"Choose an emitter"}
++        require(source!==owner && !GeoContext.evaluating(source.id)){"Particle dependency cycle"}
++        val system=requireNotNull(source.modifiers.filter{it.type==ModType.PARTICLES}.getOrNull(d["system"].toInt()-1)){"Select a particle system"}
++        require(system.show && system["hair"]<.5f){"Choose an enabled emitter system"}
++        source.evaluated()
++        val key=source.id.toString()+":"+source.modifiers.indexOf(system)
++        val pos=synchronized(s.phys){s.phys.parts[key]?.frames?.get(s.frame)?.clone()}?:FloatArray(0)
++        val inv=M4.invert(s.worldMatrix(owner))
++        val coords=List(pos.size/3){i->M4.transformPoint(inv,Vec3(pos[i*3],pos[i*3+1],pos[i*3+2]))}
++        return instances(m,coords,d,d["size"]*if(d["particleSize"]>.5f)system["size"] else 1f)
++    }
++    fun instances(m:Mesh,points:List<Vec3>,d:Modifier,scale:Float):Mesh{
++        val count=(points.size*d["amount"]).roundToInt().coerceIn(0,points.size)
++        require(m.verts.size.toLong()*count<=400000 && m.faces.size.toLong()*count<=ModStack.FACE_LIMIT){"Lower particle amount"}
++        val out=Mesh()
++        out.smooth=m.smooth
++        if(count==0)return out
++        val offset=(d["offset"]*points.size).toInt()
++        val rot=M4.axisAngle(Vec3.axis(d["axis"].toInt()),d["rotation"])
++        val mats=ArrayList<Int>()
++        if(m.hasUV())out.uv=arrayListOf()
++        for(i in 0 until count){
++            val p=points[(i+offset)%points.size]
++            val start=out.verts.size
++            for(v in m.verts)out.verts.add(p+M4.transformDir(rot,v)*scale)
++            for((fi,f) in m.faces.withIndex()){
++                out.faces.add(IntArray(f.size){f[it]+start})
++                out.setFaceSmooth(out.faces.lastIndex,m.isSmooth(fi))
++                out.uv?.add(m.uv!![fi].clone())
++                mats.add(m.matOf(fi))
++            }
++            for(e in m.looseEdges)out.looseEdges.add(Mesh.ek(start+Mesh.ea(e),start+Mesh.eb(e)))
++        }
++        out.faceMat=mats.toIntArray()
++        if(m.hasVcol())out.vcol=FloatArray(out.verts.size*3){m.vcol!![it%m.vcol!!.size]}
++        out.touch()
++        return out
++    }
++
++    // Bounded position-based liquid / buoyant tracer simulation in domain space.
++    fun fluid(m:Mesh,d:Modifier):Mesh{
++        if(d["role"]!=0f)return m
++        val s=requireNotNull(GeoContext.scene())
++        val o=requireNotNull(s.byId(GeoContext.current()))
++        val world=s.worldMatrix(o)
++        val inv=M4.invert(world)
++        val (lo,hi)=m.bounds()
++        val span=hi-lo
++        val n=d["resolution"].toInt().coerceIn(8,40)
++        val h=maxOf(span.x,span.y,span.z)/n
++        require(h>1e-6f && minOf(span.x,span.y,span.z)>4*h){"Choose a 3D domain with sufficient resolution"}
++        val pad=Vec3.ONE*(h*1.6f)
++        val low=lo+pad;val high=hi-pad
++        val gas=d["kind"]>.5f
++        val frames=(s.frame-d["start"].toInt()).coerceIn(0,d["duration"].toInt().coerceIn(1,250))
++        val dt=d["speed"]/max(1,s.fps)/2
++        val gravity=M4.transformDir(inv,s.gravity)*if(gas)-.28f else 1f
++        val flows=s.objects.filter{it!==o && s.isVisible(it) && (if(d.ref!=0L)it.id==d.ref else it.modifiers.any{md->md.show && md.type==ModType.FLUID && md["role"]==1f})}
++        require(d.ref==0L || flows.isNotEmpty()){"Choose a visible flow object"}
++        val seeds=ArrayList<Vec3>()
++        for(flow in flows){
++            val base=flow.baseMesh()?:continue
++            val xf=M4.mul(inv,s.worldMatrix(flow))
++            val (a,b)=base.bounds()
++            val shift=(a+b)*.5f
++            val half=(b-a)*.5f
++            val steps=d["samples"].toInt().coerceIn(2,8)
++            for(i in 0 until steps)for(j in 0 until steps)for(k in 0 until steps){
++                val p=Vec3(i+.5f,j+.5f,k+.5f)*(2f/steps)-Vec3.ONE
++                val q=M4.transformPoint(xf,shift+p.mul(half))
++                if((0..2).all{q[it] in low[it]..high[it]})seeds.add(q)
++                if(seeds.size>768)error("Reduce flow samples")
++            }
++        }
++        if(flows.isEmpty()){
++            val count=d["samples"].toInt().coerceIn(2,8)
++            for(x in 0 until count)for(y in 0 until count)for(z in 0 until count){
++                val q=Vec3((x+.5f)/count,(y+.5f)/count,(z+.5f)/count)
++                seeds.add(low+(high-low).mul(Vec3(.25f+.5f*q.x,.25f+.5f*q.y,(if(gas).05f else .45f)+.45f*q.z)))
++            }
++        }
++        require(seeds.isNotEmpty()){"Move the flow inside the domain"}
++        val colliders=Physics.colliders(s,o.id)
++        val p=seeds.toTypedArray()
++        val velocity=Array(p.size){Vec3(d["vx"],d["vy"],d["vz"])}
++        val radius=h*1.4f
++        val stride=n+4
++        fun cell(q:Vec3):Int{
++            val a=(q-lo)/(2*radius)
++            return a.x.toInt()+stride*(a.y.toInt()+stride*a.z.toInt())
++        }
++        val heads=IntArray(stride*stride*stride)
++        val links=IntArray(p.size)
++        repeat(frames*2){step->
++            val last=p.clone()
++            heads.fill(-1)
++            for(i in p.indices){
++                val wind=if(gas)Vec3(sin(step*.11f+i),cos(step*.13f-i),0f)*d["turbulence"] else Vec3.ZERO
++                velocity[i]=(velocity[i]+(gravity+wind)*dt)*(1-d["viscosity"]*.1f)
++                p[i]=(p[i]+velocity[i]*dt).max(low).min(high)
++                val id=cell(p[i]);links[i]=heads[id];heads[id]=i
++            }
++            for(i in p.indices){
++                val id=cell(p[i])
++                for(z in -1..1)for(y in -1..1)for(x in -1..1){
++                    var j=heads.getOrElse(id+x+stride*(y+stride*z)){-1}
++                    while(j>i){
++                        val diff=p[i]-p[j]
++                        val length=diff.length()
++                        if(length<radius && length>1e-7f){
++                            val push=diff*((radius-length)*.45f/length)
++                            p[i]+=push;p[j]-=push
++                        }
++                        j=links[j]
++                    }
++                }
++            }
++            for(i in p.indices){
++                var q=M4.transformPoint(world,p[i])
++                for(c in colliders)c.pushOut(q,h*.4f)?.let{q=it.first}
++                p[i]=M4.transformPoint(inv,q).max(low).min(high)
++                val v=(p[i]-last[i])/max(1e-6f,dt)
++                velocity[i]=v*min(1f,h/max(1e-7f,v.length()*dt))
++            }
++        }
++        val field=FloatArray((n+1)*(n+1)*(n+1))
++        for(v in p){
++            val q=(v-lo)/h
++            for(k in max(0,q.z.toInt()-2)..min(n,q.z.toInt()+3))
++                for(j in max(0,q.y.toInt()-2)..min(n,q.y.toInt()+3))
++                    for(i in max(0,q.x.toInt()-2)..min(n,q.x.toInt()+3)){
++                        val u=Vec3(i.toFloat(),j.toFloat(),k.toFloat())-q
++                        val f=max(0f,1-u.dot(u)/4f)
++                        field[(k*(n+1)+j)*(n+1)+i]+=f*f
++                    }
++        }
++        val grid=Volume12.Grid(lo,h,n,n,n,field)
++        return Vdb43.mesh(grid,d["threshold"],0f).also{it.smooth=true;if(gas)it.volume12=grid}
++    }
++}
+diff -urN before15/app/src/main/java/com/bms/studio/core/Stack5.kt current/app/src/main/java/com/bms/studio/core/Stack5.kt
+--- before15/app/src/main/java/com/bms/studio/core/Stack5.kt	2026-12-28 16:32:05.683763788 +0000
++++ current/app/src/main/java/com/bms/studio/core/Stack5.kt	2026-12-28 16:53:36.615088651 +0000
+@@ -190,11 +190,7 @@
+                     for(i in v.indices)v[i]+=(base.verts[i]-rest.verts[i])*d["detail"]
+                 }
+             }
+-            ModType.MULTIRES->{
+-                var next=m
+-                repeat(d["levels"].toInt().coerceIn(0,4)){next=HighPoly.subdivide(next)}
+-                return next
+-            }
++            ModType.MULTIRES->return Multi15.build(m,d,d["levels"].toInt())
+             ModType.UV_PROJECT,ModType.UV_WARP->Modify14.uv(m,d)
+             ModType.NORMAL_EDIT,ModType.WEIGHTED_NORMAL->Modify14.normals(m,d)
+             ModType.WEIGHT_EDIT,ModType.WEIGHT_MIX->{
+diff -urN before15/app/src/main/java/com/bms/studio/core/Stroke15.kt current/app/src/main/java/com/bms/studio/core/Stroke15.kt
+--- before15/app/src/main/java/com/bms/studio/core/Stroke15.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Stroke15.kt	2026-12-28 16:52:44.574790669 +0000
+@@ -0,0 +1,35 @@
++package com.bms.studio.core
++
++import kotlin.math.*
++
++internal object Stroke15 {
++    val colorTypes=setOf(ModType.STROKE_HSV,ModType.STROKE_OPACITY,ModType.STROKE_TINT)
++    fun color(m:Mesh,d:Modifier){
++        require(m.strokes12!=null){"Place after a stroke generator"}
++        val slots=IntArray(m.verts.size)
++        for((fi,f) in m.faces.withIndex())for(i in f)slots[i]=m.matOf(fi)
++        val owner=GeoContext.scene()?.byId(GeoContext.current())
++        val color=m.vcol?.clone()?:FloatArray(m.verts.size*3){i->owner?.materialFor(slots[i/3])?.baseColor?.get(i%3)?:1f}
++        val opacity=m.layers.attrs["stroke_opacity"]?.values?.takeIf{it.size==m.verts.size}?.clone()?:FloatArray(m.verts.size){1f}
++        val origin=if(d.type==ModType.STROKE_TINT && d.ref!=0L)M4.transformPoint(Generate12.relative(d.ref),Vec3.ZERO) else Vec3.ZERO
++        for((i,p) in m.verts.withIndex()){
++            if(d["slot"]>0 && slots[i]+1!=d["slot"].toInt())continue
++            val j=i*3
++            when(d.type){
++                ModType.STROKE_OPACITY->opacity[i]=(if(d["uniform"]>.5f)d["factor"] else opacity[i]*d["factor"]).coerceIn(0f,1f)
++                ModType.STROKE_HSV->{
++                    val hsv=Compositor.rgbToHsv(color[j],color[j+1],color[j+2])
++                    val rgb=Compositor.hsvToRgb(hsv[0]+d["hue"]+.5f,(hsv[1]*d["sat"]).coerceIn(0f,1f),hsv[2]*d["value"])
++                    for(k in 0..2)color[j+k]+=(rgb[k]-color[j+k])*d["factor"]
++                }
++                else->{
++                    val f=d["factor"]*if(d["gradient"]>.5f)(1f-(p-origin).length()/max(.0001f,d["radius"])).coerceIn(0f,1f) else 1f
++                    for(k in 0..2)color[j+k]+=(d["rgb"[k].toString()]-color[j+k])*f
++                }
++            }
++        }
++        m.vcol=color
++        m.layers.attrs["stroke_opacity"]=MeshLayers.Field(0,0,opacity)
++        for((i,slot) in slots.withIndex())m.strokeAlpha15[slot]=opacity[i]
++    }
++}
+diff -urN before15/app/src/main/java/com/bms/studio/core/Strokes12.kt current/app/src/main/java/com/bms/studio/core/Strokes12.kt
+--- before15/app/src/main/java/com/bms/studio/core/Strokes12.kt	2026-12-28 16:15:41.302640164 +0000
++++ current/app/src/main/java/com/bms/studio/core/Strokes12.kt	2026-12-28 16:53:36.618496812 +0000
+@@ -140,6 +140,20 @@
+             material=slots[idx]
+             width=if(keys==null)m.strokeWidths?.getOrNull(idx)?:1f else 1f
+             when(d.type){
++                ModType.GP_DASH->{
++                    if(d["slot"]>0f && material+1!=d["slot"].toInt()){add(p);continue}
++                    val length=d["dash"].toInt().coerceAtLeast(2)
++                    val step=length+d["gap"].toInt().coerceAtLeast(0)
++                    var start=-((d["offset"].toInt()%step+step)%step)
++                    while(start<p.size){
++                        val end=min(start+length,p.size)
++                        if(end>max(start,0)+1){
++                            val part=p.subList(max(start,0),end)
++                            add(if(d["cyclic"]>.5f && part.size>=3)part+part.first() else part.toList(),d["radius"])
++                        }
++                        start+=step
++                    }
++                }
+                 ModType.GP_ARRAY->{
+                     val delta=size.mul(Vec3(d["x"],d["y"],d["z"]))+Vec3(d["cX"],d["cY"],d["cZ"])
+                     repeat(d["count"].toInt().coerceIn(1,128)){k->add(p.map{it+delta*k.toFloat()})}
+diff -urN before15/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before15/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-28 16:32:05.688069893 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-28 16:55:00.653692250 +0000
+@@ -148,6 +148,7 @@
+     var onPickFont: (((String?) -> Unit) -> Unit)? = null
+     var onOpenShaderEditor: (() -> Unit)? = null
+     /** Opens the Geometry Node Editor for a Geometry Nodes modifier. */
++    var onFile15:((String,ByteArray?,(ByteArray)->Unit)->Unit)?=null
+     var onCache14:(((ByteArray)->Unit)->Unit)?=null
+     var onDensityFile:((ByteArray?,(ByteArray)->Unit)->Unit)?=null
+     var onOpenGeoEditor: ((Modifier) -> Unit)? = null
+@@ -2527,7 +2528,8 @@
+             ModType.UV_PROJECT,ModType.UV_WARP->"UV"
+             ModType.WEIGHT_EDIT,ModType.WEIGHT_MIX,ModType.WEIGHT_PROXIMITY->"Modify"
+             ModType.DATA_TRANSFER->"Data"
+-            ModType.SOFT_BODY,ModType.OCEAN,ModType.EXPLODE,ModType.PARTICLES,ModType.CLOTH,ModType.DYNAMIC_PAINT->"Physics"
++            in Stroke15.colorTypes->"Color"
++            ModType.FLUID,ModType.COLLISION,ModType.PARTICLE_INSTANCE,ModType.SOFT_BODY,ModType.OCEAN,ModType.EXPLODE,ModType.PARTICLES,ModType.CLOTH,ModType.DYNAMIC_PAINT->"Physics"
+             in Cache14.types,in Stroke14.types->"Modify"
+             in Strokes12.types->"Stroke Generate"
+             ModType.MESH_TO_VOLUME,ModType.VOLUME_TO_MESH->"Volume"
+@@ -2541,8 +2543,8 @@
+                 if(found.isEmpty())Toast.makeText(context,"No matches",Toast.LENGTH_SHORT).show()
+                 else Dialogs.choice(context,"Add Modifier",found.map{it.label}){insert(found[it])}
+             }}
+-            Menus.show(add,listOf(search,MI.SEP)+listOf("Generate","Stroke Generate","Volume","Deform","Modify","Normals","UV","Data","Physics").map{cat->
+-                MI(cat,sub={types.filter{category(it)==cat}.map{t->MI(t.label){insert(t)}}})
++            Menus.show(add,listOf(search,MI("Geometry Nodes"){insert(ModType.GEOMETRY_NODES)},MI.SEP)+listOf("Generate","Stroke Generate","Volume","Deform","Modify","Normals","UV","Data","Physics","Color").map{cat->
++                MI(cat,sub={types.filter{it!=ModType.GEOMETRY_NODES && category(it)==cat}.map{t->MI(t.label){insert(t)}}})
+             })
+         }
+         content.addView(add, LayoutParams(-1, -2).apply { bottomMargin = T.dp(6) })
+@@ -2670,9 +2672,7 @@
+                     choice(box, "Object", names, { (objs.indexOfFirst { it.id == md.ref } + 1).coerceAtLeast(0) }) { md.ref = if (it == 0) 0L else objs[it - 1].id
+                         objs.getOrNull(it - 1)?.let { c -> c.showWire = true; c.hideRender = true }; a.invalidateEval() }
+                     label(box, "The chosen cutter is shown as wire and hidden from renders.") }
+-                if (md.type == ModType.GEOMETRY_NODES) { val t = md.tree
+-                    label(box, if (t == null) "No node tree" else "${t.nodes.size} nodes, ${t.links.size} links")
+-                    button(box, "Open Geometry Node Editor") { onOpenGeoEditor?.invoke(md) } }
++                extras15(box,a,md,i,::updateStack)
+                 fun target12(title:String,curveOnly:Boolean,offset:Boolean){
+                     val objects=ed.scene.objects.filter{it.id!=a.id && (!curveOnly || it.curve!=null)}
+                     val names=listOf("(none)") + objects.map{it.name}
+@@ -2703,6 +2703,9 @@
+                         }
+                         button(box,"Open Mask Image…"){onPickImage?.invoke{id->if(id!=0L && md in a.modifiers)updateStack("Load mask"){md.texture13=id}}}
+                     }
++                    ModType.FLUID->if(md["role"]==0f)target12("Flow Source",false,false)
++                    ModType.PARTICLE_INSTANCE->target12("Emitter",false,false)
++                    ModType.STROKE_TINT->if(md["gradient"]>.5f)target12("Gradient Origin",false,false)
+                     ModType.STROKE_PROXIMITY->target12("Target",false,false)
+                     in Cache14.types->{
+                         md.cache14?.let{data->label(box,runCatching{Cache14.format(data)}.getOrDefault("Invalid")+" · "+data.size/1024+" KiB")}
+@@ -2833,30 +2836,172 @@
+                     choice(box,"Start Cap",labels,{caps.indexOfFirst{it.id==md.startCap}+1}){md.startCap=caps.getOrNull(it-1)?.id?:0L;a.invalidateEval()}
+                     choice(box,"End Cap",labels,{caps.indexOfFirst{it.id==md.endCap}+1}){md.endCap=caps.getOrNull(it-1)?.id?:0L;a.invalidateEval()}
+                 }
+-                if(md.type==ModType.MULTIRES){
+-                    if(i==0 && a.mesh!=null && a.sculptLevels==null && !ed.edit.active){
+-                        button(box,"Create Editable Sculpt Levels…"){
+-                            val level=md["levels"].toInt().coerceIn(1,4)
+-                            Dialogs.confirm(context,"Multiresolution","Store L0 through L"+level+" and replace this preview?"){
+-                                try{
+-                                    val stack=Generate12.sculptStack(requireNotNull(a.mesh),level)
+-                                    updateStack("Create Sculpt Levels"){
+-                                        a.sculptLevels=stack
+-                                        a.mesh=stack.meshes.last()
+-                                        a.modifiers.remove(md)
+-                                        ed.paint.dynamicTopology=false
+-                                    }
+-                                }catch(e:IllegalArgumentException){Toast.makeText(context,e.message,Toast.LENGTH_LONG).show()}
+-                            }
+-                        }
+-                    }else label(box,"Place first on a mesh in Object Mode without existing sculpt levels.")
+-                }
+                 specUI(box, md, a)
+                 md.lastError?.let { box.addView(Menus.tv(context, it, 10.5f, 0xFFE06060.toInt()).apply { setSingleLine(false) }) }
+             }
+             content.addView(box, LayoutParams(-1, -2).apply { bottomMargin = T.dp(5) })
+         }
+     }
++    private fun extras15(box:LinearLayout,a:SceneObject,md:Modifier,i:Int,update:(String,()->Unit)->Unit){
++        fun guarded(action:()->Unit){
++            try{action()}catch(e:Exception){toast(e.message?:"Operation failed")}
++        }
++        fun input():Mesh{
++            val source=requireNotNull(a.baseMesh()){"Select a mesh"}
++            if(i==0)return source
++            val prior=a.modifiers.take(i).map{it.copy()}
++            val result=GeoContext.with(a.id){ModStack.evaluate(source,prior)}
++            require(prior.none{it.lastError!=null}){"Fix earlier modifiers first"}
++            return result
++        }
++        fun changeTree(t:NodeTree){
++            update("Change node group"){md.tree=t;md.cache14=null}
++        }
++        if(md.type==ModType.GEOMETRY_NODES || md.type==ModType.FLUID && md["role"]==0f){
++            if(md.cache14==null){
++                button(box,"Bake Current Frame"){
++                    guarded{
++                        val temp=md.copy()
++                        val baked=GeoContext.with(a.id){ModStack.evaluate(input(),listOf(temp))}
++                        require(temp.lastError==null){temp.lastError?:"Bake failed"}
++                        val bytes=Nodes15.snapshot(baked)
++                        update("Bake geometry"){md.cache14=bytes;md.p["bakeFrame"]=ed.scene.frame.toFloat()}
++                    }
++                }
++            }else{
++                label(box,"Stored mesh at frame "+md["bakeFrame"].toInt())
++                button(box,"Delete Bake"){update("Delete bake"){md.cache14=null}}
++            }
++        }
++        if(md.type==ModType.GEOMETRY_NODES){
++            val t=md.tree
++            label(box,if(t==null)"No node group" else "${t.nodes.size} nodes · ${t.links.size} links")
++            button(box,"Open Geometry Node Editor"){onOpenGeoEditor?.invoke(md)}
++            button(box,"New from Template…"){
++                Dialogs.choice(context,"Geometry Nodes",Nodes15.names){index->
++                    Dialogs.confirm(context,"Replace node group","Replace this tree with "+Nodes15.names[index]+"?"){guarded{changeTree(Nodes15.preset(index))}}
++                }
++            }
++            val groups=ed.scene.objects.flatMap{obj->obj.modifiers.filter{it!==md && it.type==ModType.GEOMETRY_NODES && it.tree!=null}.map{obj.name+" / "+it.name to it}}
++            if(groups.isNotEmpty())button(box,"Copy Node Group…"){
++                Dialogs.choice(context,"Node Groups",groups.map{it.first}){j->groups[j].second.tree?.let{changeTree(it.copy())}}
++            }
++            if(t!=null){
++                button(box,"Save Node Group…"){onFile15?.invoke("GeometryNodes.json",ProjectIO.treeToJson(t).toString().toByteArray(),{})}
++            }
++            button(box,"Load Node Group…"){onCache14?.invoke{bytes->guarded{
++                val tree=ProjectIO.treeFromJson(org.json.JSONObject(String(bytes,Charsets.UTF_8)))
++                require(tree.groupOutput()!=null && tree.nodes.size<=512 && tree.nodes.all{it.kind.geo}){"Invalid geometry group"}
++                require(tree.links.all{l->l.fromOut in tree.node(l.from)!!.kind.outs.indices && l.toIn in tree.node(l.to)!!.kind.ins.indices}){"Invalid sockets"}
++                if(md in a.modifiers)changeTree(tree)
++            }}}
++            if(t==null || md.cache14!=null)return
++            button(box,"Reset Unlinked Inputs"){update("Reset node inputs"){
++                for(n in t.nodes){
++                    n.kind.ins.forEachIndexed{j,s->if(t.linkTo(n.id,j)==null)n.vals["i$j"]=s.def.clone()}
++                    n.kind.props.forEachIndexed{j,s->n.vals["p$j"]=s.def.clone()}
++                }
++                t.touch()
++            }}
++            fun changed(){t.touch();a.invalidateEval();ed.changed("scene")}
++            for(n in t.nodes){
++                val fields=n.kind.ins.indices.filter{j->val socket=n.kind.ins[j];socket.type!=SockT.GEOMETRY && !socket.noValue && t.linkTo(n.id,j)==null}
++                if(fields.isEmpty() && n.kind.props.isEmpty() && n.kind.opts.isEmpty() && n.kind!=NodeKind.G_OBJECT)continue
++                label(box,n.kind.label+" · "+n.id)
++                fun socket(s:SockDef,data:FloatArray){
++                    for(k in data.indices){
++                        val title=s.name+if(data.size==1)"" else " "+"XYZW".getOrNull(k)
++                        num(box,title,{data[k]},{v->data[k]=if(s.isInt)v.toInt().toFloat() else v;changed()},if(s.isInt)1f else .05f,s.min,s.max,if(s.isInt)0 else 3,isInt=s.isInt,factory=s.def.getOrNull(k))
++                    }
++                }
++                for(j in fields)socket(n.kind.ins[j],n.input(j))
++                n.kind.props.forEachIndexed{j,s->socket(s,n.prop(j))}
++                for(opt in n.kind.opts)choice(box,opt.label,opt.choices,{n.opt(opt.key).coerceIn(opt.choices.indices)}){v->n.opts[opt.key]=v;changed()}
++                if(n.kind==NodeKind.G_OBJECT){
++                    val others=ed.scene.objects.filter{it!==a}
++                    choice(box,"Object",listOf("(none)")+others.map{it.name},{others.indexOfFirst{it.id==n.ref}+1}){v->n.ref=others.getOrNull(v-1)?.id?:0L;changed()}
++                }
++                if(n.kind in listOf(NodeKind.G_STORE_ATTR,NodeKind.G_NAMED_ATTR,NodeKind.G_REMOVE_ATTR))button(box,"Attribute: "+n.str){
++                    Dialogs.text(context,"Attribute",n.str){value->update("Set attribute name"){n.str=value.trim();t.touch()}}
++                }
++            }
++        }
++        if(md.type!=ModType.MULTIRES)return
++        val total=Multi15.total(md)
++        val level=md["levels"].toInt().coerceIn(0,total)
++        label(box,"Levels · "+total+" / "+Multi15.MAX)
++        fun setLevel(n:Int){
++            for(key in listOf("levels","sculpt","renderLevels","total"))md.p[key]=n.toFloat()
++        }
++        fun subdivide(kind:Int){
++            guarded{
++                val n=total+1
++                require(n<=Multi15.MAX){"Maximum level reached"}
++                val probe=md.copy()
++                probe.p["method$n"]=kind.toFloat()
++                Multi15.build(input(),probe,n)
++                update("Add subdivision"){md.p["method$n"]=kind.toFloat();setLevel(n)}
++            }
++        }
++        if(total<Multi15.MAX){
++            button(box,"Subdivide"){subdivide(0)}
++            button(box,"Simple"){subdivide(1)}
++            button(box,"Linear"){subdivide(2)}
++        }
++        if(level<total)button(box,"Delete Higher"){
++            Dialogs.confirm(context,"Delete Higher","Remove levels above L"+level+"?"){guarded{
++                val packed=Multi15.pack(Multi15.read(md.cache14).filterKeys{it<=level})
++                update("Delete higher"){md.cache14=packed;setLevel(level);for(k in level+1..Multi15.MAX)md.p.remove("method$k")}
++            }}
++        }
++        if(level>0)button(box,"Reshape from Mesh…"){
++            val list=ed.scene.objects.filter{it!==a && it.mesh!=null}
++            if(list.isEmpty())toast("Create a matching mesh first")
++            else Dialogs.choice(context,"Reshape L"+level,list.map{it.name}){j->guarded{
++                val other=list[j]
++                val xf=M4.mul(M4.invert(ed.scene.worldMatrix(a)),ed.scene.worldMatrix(other))
++                val mesh=Generate12.transform(requireNotNull(other.evaluated()),xf)
++                val data=Multi15.reshape(input(),md,level,mesh)
++                update("Reshape"){md.cache14=data;md.p["strength"]=1f}
++            }}
++        }
++        if(md.cache14!=null){
++            button(box,"Save External Displacements…"){onFile15?.invoke("Sculpt.bmsdisp",md.cache14,{})}
++            button(box,"Clear Displacements"){Dialogs.confirm(context,"Clear detail","Clear stored offsets?"){update("Clear displacements"){md.cache14=null}}}
++        }
++        button(box,"Load and Pack Displacements…"){onCache14?.invoke{data->guarded{
++            val levels=Multi15.read(data)
++            val n=maxOf(total,levels.keys.maxOrNull()?:0)
++            Multi15.build(input(),md,n,null,levels)
++            if(md in a.modifiers)update("Pack displacements"){md.cache14=data;md.p["total"]=n.toFloat()}
++        }}}
++        if(i!=0 || a.mesh==null || a.sculptLevels!=null || ed.edit.active){
++            label(box,"Base operations need the first modifier on a mesh in Object Mode.")
++            return
++        }
++        if(total>0){
++            button(box,"Apply Base"){guarded{
++                val result=Multi15.applyBase(requireNotNull(a.mesh),md)
++                update("Apply base"){a.mesh=result.first;md.cache14=result.second;md.p["strength"]=1f}
++            }}
++            button(box,"Create Editable Sculpt Levels…"){
++                Dialogs.confirm(context,"Editable Sculpt Levels","Convert this modifier to editable sculpt levels?"){guarded{
++                    val stack=Multi15.levels(requireNotNull(a.mesh),md)
++                    update("Edit sculpt levels"){a.sculptLevels=stack;a.mesh=stack.meshes[stack.index];a.modifiers.remove(md);ed.paint.dynamicTopology=false}
++                }}
++            }
++        }else{
++            fun rebuild(n:Int){guarded{
++                val source=requireNotNull(a.mesh)
++                require(source.shapeKeys==null && source.looseEdges.isEmpty()){"Requires a surface without shape keys"}
++                val pair=Multi15.rebuild(source,n)
++                update("Rebuild levels"){a.mesh=pair.first;md.p.putAll(pair.second.p);md.cache14=pair.second.cache14}
++            }}
++            button(box,"Unsubdivide"){rebuild(1)}
++            button(box,"Rebuild Subdivisions"){rebuild(Multi15.MAX)}
++        }
++    }
++
+     private fun specUI(box: LinearLayout, md: Modifier, a: SceneObject) {
+                 if (md.type == ModType.PARTICLES && md["hair"]<.5f) { val objs = ed.scene.objects.filter { it.hasGeometry && it.id != a.id }
+                     choice(box, "Instance Object", listOf("(none)") + objs.map { it.name }, { (objs.indexOfFirst { it.id == md.ref } + 1).coerceAtLeast(0) }) { md.ref = if (it == 0) 0L else objs[it - 1].id } }
+@@ -2877,6 +3022,17 @@
+                     button(box,"Reset Grid Points"){ed.pushUndo("Reset grid");synchronized(ed){md.p.keys.removeAll{it.startsWith("grid_")};a.invalidateEval()};builtKey="";ed.changed("scene");refresh()}
+                 }
+                 for (sp in md.type.specs) {
++                    if(md.type==ModType.MULTIRES && sp.key in listOf("levels","renderLevels","sculpt")){
++                        val maximum=Multi15.total(md)
++                        choice(box,sp.label,(0..maximum).map{"L"+it},{md[sp.key].toInt().coerceIn(0,maximum)}){value->
++                            ed.pushUndo("Change level");md.p["total"]=maximum.toFloat();md.p[sp.key]=value.toFloat();a.invalidateEval();builtKey="";ed.changed("scene");post{refresh()}
++                        }
++                        continue
++                    }
++                    if(md.type==ModType.FLUID && sp.key!="role"){
++                        val obstacle=sp.key in listOf("shape","bounce","thickness","friction")
++                        if(md["role"]==1f || (md["role"]==2f)!=obstacle)continue
++                    }
+                     if(sp.key.startsWith("fall") && sp.key.last().isDigit() && md[if(md.type==ModType.WARP)"fall" else "falloff"]!=8f)continue
+                     if(md.type==ModType.LATTICE && sp.key!="grid" && sp.key!="group" && sp.key!="inverseGroup"){
+                         val gridOption=sp.key.startsWith("res") || sp.key.startsWith("interp") || sp.key=="strength"
+@@ -2914,7 +3070,7 @@
+                         continue
+                     }
+                     when {
+-                        sp.toggle -> check(box,sp.label,{md[sp.key]>.5f},sp.def>.5f){v->md.p[sp.key]=if(v)1f else 0f;a.invalidateEval();if(sp.key=="objectOffset" || sp.key=="multi" || sp.key=="grid"){builtKey="";post{refresh()}}}
++                        sp.toggle -> check(box,sp.label,{md[sp.key]>.5f},sp.def>.5f){v->md.p[sp.key]=if(v)1f else 0f;a.invalidateEval();if(sp.key=="gradient" || sp.key=="objectOffset" || sp.key=="multi" || sp.key=="grid"){builtKey="";post{refresh()}}}
+                         sp.choices != null -> choice(box, sp.label, sp.choices!!, { md[sp.key].toInt().coerceIn(0, sp.choices!!.size - 1) },sp.def.toInt()) { if(md.type==ModType.BOOLEAN){
+                             if(sp.key=="operand" && md["operand"]!=it.toFloat())md.ref=0L
+                             if(sp.key=="solver" && it!=2 && md["operand"]>.5f){md.ref=0L;md.p["operand"]=0f}
+diff -urN before15/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt
+--- before15/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-28 11:38:14.899744749 +0000
++++ current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-28 16:57:10.099231143 +0000
+@@ -978,7 +978,8 @@
+                     val nodeMat = mp != null && mp.error==null
+                     val a = if (nodeMat) alpha else alpha * (mat?.alpha ?: 1f)
+                     val col = if(!forRender && mode==0 && o.settings.useColor)floatArrayOf(o.settings.color[0],o.settings.color[1],o.settings.color[2],alpha) else if (sample==null && mode == 0 && ed.solidColor != 1 && o.text?.studio.isNullOrEmpty()) floatArrayOf(0.8f, 0.8f, 0.8f, alpha) else floatArrayOf(mat?.baseColor?.get(0) ?: 0.8f, mat?.baseColor?.get(1) ?: 0.8f, mat?.baseColor?.get(2) ?: 0.8f, if (mode == 0) alpha else a)
+-                    val solid = when { sample!=null -> 1; o.text?.studio?.isNotEmpty()==true -> 1; ed.paint.mode == PaintKind.VERTEX || (ed.paint.mode==PaintKind.SCULPT && ed.paint.obj?.id==o.id && o.mesh?.hasVcol()==true) -> 2; ed.paint.showsMask(o) -> 2; ed.solidColor == 2 -> 2; ed.solidColor == 1 -> 1; else -> 0 }
++                    col[3]*=(m.strokeAlpha15[r[0]]?:1f)
++                    val solid = when { m.strokeAlpha15.isNotEmpty()->2; sample!=null -> 1; o.text?.studio?.isNotEmpty()==true -> 1; ed.paint.mode == PaintKind.VERTEX || (ed.paint.mode==PaintKind.SCULPT && ed.paint.obj?.id==o.id && o.mesh?.hasVcol()==true) -> 2; ed.paint.showsMask(o) -> 2; ed.solidColor == 2 -> 2; ed.solidColor == 1 -> 1; else -> 0 }
+                     glUniform4fv(u(prog, "uColor"), 1, col, 0); glUniform1i(u(prog, "uMode"), mode); glUniform1i(u(prog, "uSolid"), solid)
+                     glUniform3fv(u(prog, "uCam"), 1, c.eye.toArray(), 0); glUniform3fv(u(prog, "uKey"), 1, key.toArray(), 0); glUniform3fv(u(prog, "uFill"), 1, fill.toArray(), 0)
+                     glUniform1f(u(prog, "uMetal"), mat?.metallic ?: 0f); glUniform1f(u(prog, "uRough"), mat?.roughness ?: 0.5f)
+diff -urN before15/app/src/test/java/com/bms/studio/core/Generate43Test.kt current/app/src/test/java/com/bms/studio/core/Generate43Test.kt
+--- before15/app/src/test/java/com/bms/studio/core/Generate43Test.kt	2026-12-28 11:38:14.978358341 +0000
++++ current/app/src/test/java/com/bms/studio/core/Generate43Test.kt	2026-12-28 16:57:10.102770393 +0000
+@@ -86,7 +86,7 @@
+     }
+     @Test fun strokeStack(){
+         val path=CurveGen.toMesh(CurveGen.pathPrimitive())
+-        assertEquals(10,Strokes12.types.size)
++        assertEquals(11,Strokes12.types.size)
+         for(t in Strokes12.types){
+             val d=Modifier(t)
+             if(t==ModType.GP_BUILD)d.p["start"]=-200f
+diff -urN before15/app/src/test/java/com/bms/studio/core/Phase15Test.kt current/app/src/test/java/com/bms/studio/core/Phase15Test.kt
+--- before15/app/src/test/java/com/bms/studio/core/Phase15Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Phase15Test.kt	2026-12-28 16:58:14.045594630 +0000
+@@ -0,0 +1,74 @@
++package com.bms.studio.core
++import org.junit.Assert.*
++import org.junit.Test
++class Phase15Test {
++    private val ref=javaClass.getResourceAsStream("/phase15.txt")!!.bufferedReader().readLines()
++    private fun counts(m:Mesh)="${m.verts.size} ${m.faces.size}"
++    @Test fun blenderTopology(){
++        for(mode in 0..2){
++            val d=Modifier(ModType.MULTIRES)
++            for(i in 1..3){
++                d.p["method$i"]=mode.toFloat()
++                assertEquals(ref[mode*3+i-1],counts(Multi15.build(Mesh.cube(),d,i)))
++            }
++        }
++        val t=Nodes15.preset(3)
++        val grid=t.nodes.first{it.kind==NodeKind.G_GRID}
++        grid.input(2)[0]=5f
++        grid.input(3)[0]=4f
++        assertEquals(ref.last(),counts(GeoNodes.evaluate(Mesh.cube(),t)))
++    }
++    @Test fun recoverAndReshape(){
++        val base=Mesh.cube()
++        val d=Modifier(ModType.MULTIRES)
++        val fine=Multi15.build(base,d,2)
++        val (coarse,rebuilt)=Multi15.rebuild(fine,2)
++        assertEquals(counts(base),counts(coarse))
++        assertTrue(MeshAttr.sameTopology(fine,Multi15.build(coarse,rebuilt,2)))
++        fine.verts[0]=fine.verts[0]+Vec3(0f,0f,.25f)
++        d.cache14=Multi15.reshape(base,d,2,fine)
++        assertEquals(fine.verts[0].z,Multi15.build(base,d,2).verts[0].z,.0001f)
++    }
++    @Test fun nodeBakes(){
++        for(i in Nodes15.names.indices){
++            val warnings=ArrayList<String>()
++            val r=GeoNodes.evaluate(Mesh.cube(),Nodes15.preset(i),warnings)
++            assertTrue("$i $warnings",warnings.isEmpty())
++            assertEquals(counts(r),counts(Nodes15.restore(Nodes15.snapshot(r))))
++        }
++    }
++    @Test fun instanceCopies(){
++        val m=Simulation15.instances(Mesh.cube(),listOf(Vec3(),Vec3(3f,0f,0f)),Modifier(ModType.PARTICLE_INSTANCE),1f)
++        assertEquals(12,m.faces.size)
++    }
++    @Test fun strokeStack(){
++        val path=CurveGen.toMesh(CurveGen.pathPrimitive())
++        val stack=listOf(ModType.GP_DASH,ModType.STROKE_TINT,ModType.STROKE_HSV,ModType.STROKE_OPACITY).map{Modifier(it)}
++        stack.last().p["factor"]=.4f
++        val r=ModStack.evaluate(path,stack)
++        for(d in stack)assertNull(d.lastError)
++        assertTrue(r.faces.isNotEmpty())
++        assertTrue(r.strokeAlpha15.isNotEmpty())
++        assertEquals(.4f,r.strokeAlpha15.values.first(),.001f)
++    }
++    @Test fun domainAndCollider(){
++        val s=Scene.defaultScene()
++        val old=GeoContext.sceneProvider
++        try{
++            GeoContext.sceneProvider={s}
++            val o=s.active!!
++            val c=Modifier(ModType.COLLISION)
++            c.p["bounce"]=.32f
++            o.modifiers.add(c)
++            assertEquals(.32f,Simulation15.collider(o)!!.bounce,.0001f)
++            s.frame=2
++            for(kind in 0..1){
++                val d=Modifier(ModType.FLUID)
++                d.p["kind"]=kind.toFloat()
++                val r=GeoContext.with(o.id){Simulation15.fluid(Mesh.cube(),d)}
++                assertTrue(r.faces.isNotEmpty())
++                assertEquals(kind==1,r.volume12!=null)
++            }
++        }finally{GeoContext.sceneProvider=old}
++    }
++}
+diff -urN before15/app/src/test/java/com/bms/studio/core/Stack5Test.kt current/app/src/test/java/com/bms/studio/core/Stack5Test.kt
+--- before15/app/src/test/java/com/bms/studio/core/Stack5Test.kt	2026-12-28 16:17:38.558477991 +0000
++++ current/app/src/test/java/com/bms/studio/core/Stack5Test.kt	2026-12-28 16:57:10.101201347 +0000
+@@ -46,7 +46,7 @@
+         val s=Scene.defaultScene()
+         for(t in ModType.values())s.active!!.modifiers.add(Modifier(t).apply{render=false;cage=true})
+         val list=ProjectIO.projectFromString(ProjectIO.projectToString(s)).active!!.modifiers
+-        assertEquals(70,list.size)
++        assertEquals(77,list.size)
+         for((i,d) in list.withIndex()){
+             assertEquals(ModType.values()[i],d.type)
+             assertFalse(d.render);assertTrue(d.cage)
+diff -urN before15/app/src/test/resources/phase15.txt current/app/src/test/resources/phase15.txt
+--- before15/app/src/test/resources/phase15.txt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/resources/phase15.txt	2026-12-28 16:57:10.105694838 +0000
+@@ -0,0 +1,10 @@
++26 24
++98 96
++386 384
++26 24
++98 96
++386 384
++26 24
++98 96
++386 384
++20 12
+diff -urN before15/docs/Properties-Phase15.md current/docs/Properties-Phase15.md
+--- before15/docs/Properties-Phase15.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase15.md	2026-12-28 16:57:10.108017429 +0000
+@@ -0,0 +1,9 @@
++# Properties Phase 15 • Android ARM64 • 1.87.23
++
++Select an object and open Properties → Modifiers. Save a copy before applying any destructive operation.
++
++- Multiresolution supports up to six levels within mesh limits, subdivision modes, reshape, base adjustments, ordered quad reconstruction and BMS displacement exchange. Rebuild requires BMS subdivision ordering. Displacement data uses .bmsdisp and cannot replace Blender external files.
++- Geometry Nodes includes eight starter groups, socket controls, group import/export, named attributes and a current-frame mesh bake. The mobile evaluator realizes instances and supports a subset of Blender nodes. Simulation zones and multi-frame Blender caches are outside this implementation.
++- Collision, Fluid and Particle Instance use BMS physics. Fluid uses a mobile particle solver, not Mantaflow. Stroke Dash, Hue/Saturation, Tint and Opacity use the BMS stroke representation with viewport alpha per material.
++
++Reference files from blender/blender v4.3.0 include scripts/startup/bl_ui/properties_data_modifier.py and source/blender/modifiers/intern. CI uses bpy 4.3 to regenerate vertex and polygon counts for three cube levels in three subdivision modes and a 5 × 4 Geometry Nodes grid. These checks do not establish coordinate, visual or numerical parity. Android device interaction and performance require separate testing.
+diff -urN before15/tools/compare_phase15.py current/tools/compare_phase15.py
+--- before15/tools/compare_phase15.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/compare_phase15.py	2026-12-28 16:57:10.104016301 +0000
+@@ -0,0 +1,33 @@
++import bpy
++from pathlib import Path
++assert bpy.app.version[:2]==(4,3)
++bpy.ops.wm.read_factory_settings(use_empty=True)
++bpy.ops.mesh.primitive_cube_add(size=2)
++o=bpy.context.object
++rows=[]
++def sample():
++    bpy.context.view_layer.update()
++    obj=o.evaluated_get(bpy.context.evaluated_depsgraph_get())
++    rows.append(f"{len(obj.data.vertices)} {len(obj.data.polygons)}")
++for mode in ['CATMULL_CLARK','SIMPLE','LINEAR']:
++    o.modifiers.clear()
++    md=o.modifiers.new('Multires','MULTIRES')
++    for i in range(1,4):
++        bpy.ops.object.multires_subdivide(modifier=md.name,mode=mode)
++        md.levels=i
++        sample()
++o.modifiers.clear()
++tree=bpy.data.node_groups.new('Grid','GeometryNodeTree')
++tree.interface.new_socket(name='Geometry',in_out='OUTPUT',socket_type='NodeSocketGeometry')
++output=tree.nodes.new('NodeGroupOutput')
++grid=tree.nodes.new('GeometryNodeMeshGrid')
++grid.inputs['Vertices X'].default_value=5
++grid.inputs['Vertices Y'].default_value=4
++tree.links.new(grid.outputs['Mesh'],output.inputs['Geometry'])
++mod=o.modifiers.new('GN','NODES')
++mod.node_group=tree
++sample()
++print("Blender 4.3 Phase15",rows)
++p=Path('app/src/test/resources/phase15.txt')
++p.parent.mkdir(exist_ok=True)
++p.write_text('\n'.join(rows))
