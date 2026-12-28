@@ -1,4 +1,4 @@
-name: Prepare upstream source for Phase 12 native compilation
+name: Compile OpenVDB for Android
 on:
   push:
     branches: [phase12-native-verify]
@@ -8,32 +8,16 @@ jobs:
   sources:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: blender/blender
-          ref: v4.3.0
-          persist-credentials: false
-          sparse-checkout: |
-            source/blender/blenlib
-            source/blender/makesdna
-            source/blender/blenkernel
-            intern/guardedalloc
-            intern/atomic
-            extern/xxhash
-            extern/wcwidth
-            extern/curve_fit_nd
-            extern/rangetree
-            extern/fmtlib
-            extern/fast_float
-            extern/optional
-            release/license
-      - run: |
-          mkdir -p /tmp/bms43
-          echo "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" | base64 -d | tar xz -C /tmp/bms43
+      - name: Compile VDB
+        run: |
+          mkdir -p /tmp/grid
+          echo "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" | base64 -d | tar xz -C /tmp/grid
+          sudo apt-get update -qq
+          sudo apt-get install -y libboost-tools-dev libboost-dev
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;27.2.12479018"
-          bash /tmp/bms43/prepare.sh "$PWD"
-          cmake -S /tmp/bms43 -B /tmp/arm -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_shared
-          cmake --build /tmp/arm -j4
-          cmake -S /tmp/bms43 -B /tmp/host -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/host -j4
+          bash /tmp/grid/prepare.sh
+          cmake -S /tmp/grid -B /tmp/arm -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_shared
+          cmake --build /tmp/arm -j3
+          cmake -S /tmp/grid -B /tmp/host -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/host -j3
