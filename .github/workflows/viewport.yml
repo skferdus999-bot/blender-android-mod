@@ -56,7 +56,7 @@ jobs:
           patch -d project -p1 --batch --no-backup-if-mismatch < patches/properties1718.diff # c439c6c4
           patch -d project -p1 --batch --no-backup-if-mismatch < patches/properties1718b.diff # 5e4102b8
           patch -d project -p1 --batch --no-backup-if-mismatch < patches/properties28.diff # 63ca0f29
-          patch -d project -p1 --batch --no-backup-if-mismatch < patches/properties28b.diff # a070d845
+          patch -d project -p1 --batch --no-backup-if-mismatch < patches/properties28b.diff # a31763f2
           rm BMS-Properties-Phase28-1.87.43-Source.zip
 
       - uses: actions/checkout@v4
