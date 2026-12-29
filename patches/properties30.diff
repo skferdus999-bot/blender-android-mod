@@ -1,0 +1,518 @@
+diff -urN before30/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before30/.github/workflows/viewport.yml	2026-12-29 15:25:35.123514910 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 16:12:51.243626989 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase29-1.87.44
++          name: BMS-Properties-Phase30-1.87.45
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before30/app/build.gradle.kts current/app/build.gradle.kts
+--- before30/app/build.gradle.kts	2026-12-29 15:25:35.119303983 +0000
++++ current/app/build.gradle.kts	2026-12-29 16:12:51.240704089 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 201
+-        versionName = "1.87.44-properties-phase29"
++        versionCode = 202
++        versionName = "1.87.45-properties-phase30"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before30/app/src/main/java/com/bms/studio/core/Drawing43.kt current/app/src/main/java/com/bms/studio/core/Drawing43.kt
+--- before30/app/src/main/java/com/bms/studio/core/Drawing43.kt	2026-12-28 11:38:14.898547192 +0000
++++ current/app/src/main/java/com/bms/studio/core/Drawing43.kt	2026-12-29 16:10:42.680933440 +0000
+@@ -7,9 +7,22 @@
+ /** A held drawing changes on a key, independently for each layer. Empty keys clear a layer. */
+ internal class Drawing43 {
+     class Layer(var name:String,var slot:Int=0,var visible:Boolean=true){
++        var opacity=1f
++        var thickness=1f
++        var offset=Vec3.ZERO
++        var rotation=Vec3.ZERO
++        var scale=Vec3.ONE
++        var locked=false
++        fun transformed(frame:Int):List<List<Vec3>>{
++            if(offset==Vec3.ZERO && rotation==Vec3.ZERO && scale==Vec3.ONE)return held(frame)
++            val matrix=M4.trs(offset,rotation,scale)
++            return held(frame).map{path->path.map{M4.transformPoint(matrix,it)}}
++        }
+         val keys=TreeMap<Int,List<List<Vec3>>>()
+         fun held(frame:Int)=keys.floorEntry(frame)?.value.orEmpty()
+     }
++    val effects=arrayListOf<Effect30>()
++    var onion=false
+     val layers=ArrayList<Layer>()
+     var active=0
+     var version=0
+@@ -23,12 +36,13 @@
+         require(paths.isNotEmpty()){"Select geometry with edges"}
+         require(paths.sumOf{it.size}<=50000){"Reduce stroke count"}
+         val layer=layers.getOrNull(active)?:add("Layer 1")
++        require(!layer.locked){"Unlock the layer first"}
+         layer.keys[frame]=paths.map{it.toList()}
+         version++
+     }
+     fun copy():Drawing43 {
+-        val item=Drawing43()
+-        for(layer in layers)item.add(layer.name).also{it.visible=layer.visible;it.slot=layer.slot;it.keys.putAll(layer.keys)}
++        val item=Drawing43();item.effects.addAll(effects.map{it.copy()});item.onion=onion
++        for(layer in layers)item.add(layer.name).also{it.opacity=layer.opacity;it.locked=layer.locked;it.offset=layer.offset;it.scale=layer.scale;it.rotation=layer.rotation;it.thickness=layer.thickness;it.visible=layer.visible;it.slot=layer.slot;it.keys.putAll(layer.keys)}
+         item.active=active;item.version=version
+         return item
+     }
+@@ -45,17 +59,23 @@
+                 }
+                 keys.put(JSONObject().put("frame",time).put("strokes",strokes))
+             }
+-            array.put(JSONObject().put("name",layer.name).put("visible",layer.visible).put("slot",layer.slot).put("keys",keys))
++            fun vec(v:Vec3)=JSONArray().put(v.x.toDouble()).put(v.y.toDouble()).put(v.z.toDouble())
++            array.put(JSONObject().put("offset",vec(layer.offset)).put("scale",vec(layer.scale)).put("rotation",vec(layer.rotation)).put("opacity",layer.opacity.toDouble()).put("locked",layer.locked).put("thickness",layer.thickness.toDouble()).put("name",layer.name).put("visible",layer.visible).put("slot",layer.slot).put("keys",keys))
+         }
+-        return JSONObject().put("active",active).put("layers",array)
++        return JSONObject().put("onion",onion).put("effects",JSONArray().also{a->effects.forEach{a.put(it.json())}}).put("active",active).put("layers",array)
+     }
+     companion object {
+         fun read(j:JSONObject):Drawing43 {
+             val item=Drawing43()
++            item.onion=j.optBoolean("onion")
++            j.optJSONArray("effects")?.let{a->for(i in 0 until minOf(32,a.length()))item.effects.add(Effect30.read(a.getJSONObject(i)))}
+             val array=j.getJSONArray("layers")
+             for(i in 0 until array.length()){
+                 val a=array.getJSONObject(i)
+                 val layer=item.add(a.getString("name"))
++                fun vec(k:String,default:Vec3)=a.optJSONArray(k)?.let{Vec3(it.getDouble(0).toFloat(),it.getDouble(1).toFloat(),it.getDouble(2).toFloat())}?:default
++                layer.offset=vec("offset",Vec3.ZERO);layer.scale=vec("scale",Vec3.ONE);layer.rotation=vec("rotation",Vec3.ZERO)
++                layer.locked=a.optBoolean("locked");layer.opacity=a.optDouble("opacity",1.0).toFloat();layer.thickness=a.optDouble("thickness",1.0).toFloat()
+                 layer.slot=a.optInt("slot",0);layer.visible=a.optBoolean("visible",true)
+                 val keys=a.getJSONArray("keys")
+                 for(k in 0 until keys.length()){
+diff -urN before30/app/src/main/java/com/bms/studio/core/Effects30.kt current/app/src/main/java/com/bms/studio/core/Effects30.kt
+--- before30/app/src/main/java/com/bms/studio/core/Effects30.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Effects30.kt	2026-12-29 16:10:42.659150268 +0000
+@@ -0,0 +1,70 @@
++package com.bms.studio.core
++import kotlin.math.*
++import org.json.JSONObject
++
++internal data class Effect30(val type:Int,var amount:Float=5f,var enabled:Boolean=true){
++    fun json()=JSONObject().put("type",type).put("amount",amount.toDouble()).put("enabled",enabled)
++    companion object{
++        val names=listOf("Blur","Colorize","Flip","Glow","Pixelate","Rim","Shadow","Swirl","Wave Distortion")
++        fun read(j:JSONObject)=Effect30(j.getInt("type").coerceIn(names.indices),j.optDouble("amount",5.0).toFloat().coerceIn(0f,32f),j.optBoolean("enabled",true))
++    }
++}
++
++internal object Effects30{
++    private fun blur(src:IntArray,n:Int,r:Int):IntArray{
++        var data=src
++        repeat(2){pass->
++            val dst=IntArray(n*n)
++            for(y in 0 until n){
++                fun at(x:Int)=if(pass==0)y*n+x else x*n+y
++                var a=0;var red=0;var green=0;var blue=0
++                fun add(x:Int,sign:Int){
++                    if(x !in 0 until n)return
++                    val p=data[at(x)];val alpha=(p ushr 24)*sign
++                    a+=alpha;red+=alpha*(p shr 16 and 255);green+=alpha*(p shr 8 and 255);blue+=alpha*(p and 255)
++                }
++                for(x in 0..r)add(x,1)
++                for(x in 0 until n){
++                    if(a>0)dst[at(x)]=((a/(2*r+1)) shl 24) or ((red/a) shl 16) or ((green/a) shl 8) or (blue/a)
++                    add(x-r,-1);add(x+r+1,1)
++                }
++            }
++            data=dst
++        }
++        return data
++    }
++    fun apply(src:IntArray,n:Int,stack:List<Effect30>):IntArray{
++        require(n>0 && n*n==src.size)
++        var data=src
++        for(e in stack){
++            if(!e.enabled || e.amount<=0f)continue
++            val r=e.amount.roundToInt().coerceIn(1,32)
++            if(e.type==0){data=blur(data,n,r);continue}
++            val light=if(e.type==3 || e.type==6)blur(data,n,r) else data
++            fun sample(x:Int,y:Int)=if(x in 0 until n && y in 0 until n)data[y*n+x] else 0
++            data=IntArray(n*n){i->
++                val x=i%n;val y=i/n;val p=data[i];val alpha=p ushr 24
++                when(e.type){
++                    1->{
++                        val lum=((p shr 16 and 255)*77+(p shr 8 and 255)*150+(p and 255)*29) shr 8
++                        val t=e.amount/32f
++                        fun channel(k:Int)=(((p shr k and 255)*(1-t)+lum*t).roundToInt() shl k)
++                        (alpha shl 24) or channel(16) or channel(8) or channel(0)
++                    }
++                    2->if(r<=16)sample(n-1-x,y) else sample(x,n-1-y)
++                    3->if(alpha>0)p else (min(255,(light[i] ushr 24)*3) shl 24) or 0xffa638
++                    4->sample(x/r*r,y/r*r)
++                    5->if(alpha>0 && sample(x-r,y-r) ushr 24==0)(alpha shl 24) or 0xffe799 else p
++                    6->if(alpha>0)p else if(x>=r && y>=r)(light[i-r*n-r] ushr 24) shl 24 else 0
++                    7->{
++                        val dx=x-n*.5f;val dy=y-n*.5f
++                        val angle=max(0f,1f-2f*sqrt(dx*dx+dy*dy)/n)*e.amount*.12f
++                        sample((n*.5f+dx*cos(angle)-dy*sin(angle)).roundToInt(),(n*.5f+dx*sin(angle)+dy*cos(angle)).roundToInt())
++                    }
++                    else->sample(x+(sin(y*12.56637f/n)*r).roundToInt(),y)
++                }
++            }
++        }
++        return data
++    }
++}
+diff -urN before30/app/src/main/java/com/bms/studio/core/Strokes12.kt current/app/src/main/java/com/bms/studio/core/Strokes12.kt
+--- before30/app/src/main/java/com/bms/studio/core/Strokes12.kt	2026-12-28 16:53:36.618496812 +0000
++++ current/app/src/main/java/com/bms/studio/core/Strokes12.kt	2026-12-29 16:10:42.681566872 +0000
+@@ -113,13 +113,14 @@
+     fun evaluate(m:Mesh,d:Modifier,frame:Int=GeoContext.scene()?.frame?:1):Mesh {
+         val keys=d.drawing
+         val input=ArrayList<StrokePath>()
++        val radii=ArrayList<Float>()
+         val slots=ArrayList<Int>()
+         if(keys==null || keys.layers.isEmpty()){
+             input.addAll(source(m,d))
+             for(i in input.indices)slots.add(m.strokeSlots?.getOrNull(i)?:0)
+         }else{
+             for(layer in keys.layers)if(layer.visible){
+-                for(path in layer.held(frame)){input.add(path);slots.add(layer.slot)}
++                if(layer.opacity>0f)for(path in layer.transformed(frame)){input.add(path);slots.add(layer.slot);radii.add(layer.thickness)}
+             }
+         }
+         val outputSlots=ArrayList<Int>()
+@@ -138,7 +139,7 @@
+         val progress=if(d["timing"]>.5f)d["percent"] else (((GeoContext.scene()?.frame?:1)-d["start"])/max(1f,d["duration"])).coerceIn(0f,1f)
+         for((idx,p) in input.withIndex()){
+             material=slots[idx]
+-            width=if(keys==null)m.strokeWidths?.getOrNull(idx)?:1f else 1f
++            width=if(keys==null)m.strokeWidths?.getOrNull(idx)?:1f else radii.getOrNull(idx)?:1f
+             when(d.type){
+                 ModType.GP_DASH->{
+                     if(d["slot"]>0f && material+1!=d["slot"].toInt()){add(p);continue}
+diff -urN before30/app/src/main/java/com/bms/studio/ui/DrawingPreview30.kt current/app/src/main/java/com/bms/studio/ui/DrawingPreview30.kt
+--- before30/app/src/main/java/com/bms/studio/ui/DrawingPreview30.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/ui/DrawingPreview30.kt	2026-12-29 16:11:35.904546669 +0000
+@@ -0,0 +1,45 @@
++package com.bms.studio.ui
++import android.graphics.*
++import com.bms.studio.core.*
++import kotlin.math.*
++
++internal object DrawingPreview30{
++    fun render(d:Drawing43,frame:Int,n:Int,axis:Int,preview:Boolean):IntArray{
++        val bitmap=Bitmap.createBitmap(n,n,Bitmap.Config.ARGB_8888)
++        val canvas=Canvas(bitmap)
++        val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeJoin=Paint.Join.ROUND;strokeCap=Paint.Cap.ROUND}
++        val u=if(axis==2)1 else 0
++        val v=if(axis==0)1 else 2
++        val bounds=RectF(Float.MAX_VALUE,Float.MAX_VALUE,-Float.MAX_VALUE,-Float.MAX_VALUE)
++        for(layer in d.layers)if(layer.visible)for(path in layer.held(frame))for(pt in path){
++            bounds.left=min(bounds.left,pt[u]);bounds.right=max(bounds.right,pt[u])
++            bounds.top=min(bounds.top,pt[v]);bounds.bottom=max(bounds.bottom,pt[v])
++        }
++        val pixels=IntArray(n*n)
++        if(bounds.left>bounds.right){bitmap.recycle();return pixels}
++        val zoom=n*.78f/maxOf(.01f,bounds.width(),bounds.height())
++        val colors=intArrayOf(0xff58c8ff.toInt(),0xffffa852.toInt(),0xff8cde72.toInt(),0xffdf83ff.toInt())
++        for(layer in d.layers)if(layer.visible){
++            fun draw(time:Int,color:Int,alpha:Float){
++                paint.color=color;paint.alpha=(alpha*255).toInt().coerceIn(0,255)
++                paint.strokeWidth=max(.5f,n*.006f*layer.thickness)
++                val line=Path()
++                for(path in layer.transformed(time)){
++                    for((i,pt) in path.withIndex()){
++                        val x=n*.5f+(pt[u]-bounds.centerX())*zoom
++                        val y=n*.5f-(pt[v]-bounds.centerY())*zoom
++                        if(i==0)line.moveTo(x,y) else line.lineTo(x,y)
++                    }
++                }
++                canvas.drawPath(line,paint)
++            }
++            if(preview && d.onion){
++                layer.keys.lowerKey(frame)?.let{draw(it,Color.GREEN,.28f)}
++                layer.keys.higherKey(frame)?.let{draw(it,Color.RED,.28f)}
++            }
++            draw(frame,colors[layer.slot.coerceAtLeast(0)%colors.size],layer.opacity)
++        }
++        bitmap.getPixels(pixels,0,n,0,0,n,n);bitmap.recycle()
++        return Effects30.apply(pixels,n,d.effects)
++    }
++}
+diff -urN before30/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before30/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 15:25:03.844194286 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 16:12:51.246288098 +0000
+@@ -20,7 +20,7 @@
+         Tab("tool", "Tool"), Tab("render", "Render"), Tab("output", "Output"), Tab("viewlayer", "View Layer"), Tab("scene", "Scene"),
+         Tab("world", "World"), Tab("collection", "Collection"), Tab("object", "Object"), Tab("modifier", "Modifiers"),
+         Tab("particles", "Particles"), Tab("physics", "Physics"), Tab("constraint", "Constraints"),
+-        Tab("data", "Data"), Tab("bone", "Bone"), Tab("material", "Material"), Tab("texture", "Texture"), Tab("constraint","Bone Constraints"))
++        Tab("data", "Data"), Tab("bone", "Bone"), Tab("material", "Material"), Tab("texture", "Texture"), Tab("constraint","Bone Constraints"), Tab("vpaint","Visual Effects"))
+     private val expanded6=HashMap<String,Boolean>()
+     private val scroll6=HashMap<String,Int>()
+     private var lastTab=""
+@@ -480,6 +480,7 @@
+         }
+     }
+     companion object {
++        private val worker30=java.util.concurrent.Executors.newSingleThreadExecutor()
+         val TAB_KEYWORDS: Map<String, List<String>> = mapOf(
+             "Tool" to listOf("Tool","Workspace","Pin Scene","Filter Add-ons","Stroke","Stabilizer","Falloff","Hardness","Spacing","Pressure","Proportional Editing","Texture","Alpha","Weight","Blend","Mirror","Snap Base","Axis Lock","Grid Step", "Snap", "Orientation", "Pivot", "Brush", "Radius", "Strength", "Symmetry", "Proportional", "Snap (1 m / 15° / 0.1)", "Orientation", "Pivot", "Extend (multi-select)", "3D Cursor Location", "Reset Cursor to World Origin", "Clear All Annotations", "Clear Measurements", "Proportional Editing (Edit Mode)", "Enabled", "Connected Only", "Radius", "Falloff", "Add Object Defaults", "Size", "Segments"),
+             "Render" to listOf("Desktop Cycles","OIDN","OptiX","Combined Light","Emission","MP4","H.264","Adaptive Sampling","Noise Threshold","Bake","Caustics","Linear Denoising","Real-Time Sampling","Screen Tracing","Fast GI Approximation","Shadow Maps","Clamping","Scene Overrides","Trace Steps","Resolution Divisor","Screen Tracing","Reflections","Refraction","Max Roughness","Thickness Scale","Trace Distance Scale","Edge Fade","Diffuse Bounce","Bounce Strength","Ambient Occlusion","Occlusion Samples","Distance Scale","Occlusion Strength","Shadow Lights","Contact Shadows","Filter Radius","Bias Scale","Direct Light","Indirect Light","Render", "Engine", "Path Tracer", "Samples", "Bounces", "Color Management", "AgX", "Filmic", "Exposure", "Gamma", "Denoise", "Bloom", "Render Engine", "Engine", "Render Image (F12)", "Render Animation (Ctrl F12)", "Path Tracer Sampling", "Denoise", "Samples", "Seed", "Clamp Direct", "Clamp Indirect", "Light Paths (Max Bounces)", "Total", "Diffuse", "Glossy", "Transmission", "Transparent", "Color Management", "View Transform", "Look", "Gamma", "Sampling", "Anti-Aliasing", "Shadows", "Soft Shadows (PCF)", "Film", "Exposure", "Camera", "Scene Camera"),
+@@ -493,7 +494,8 @@
+             "Particles" to listOf("Boids","Particle Fluid","Self Collision","Interpolated","Particle Edit","Disk Cache","SPH","Hair Dynamics","Bending Stiffness","Simple Children","Clump","Curl","Brownian","Drag","Emit From","Density Group","Length Group","Collision Distance","Cache","Particles", "Emitter", "Count", "Lifetime", "Velocity", "Seed", "Gravity", "Hair"),
+             "Physics" to listOf("Physics", "Rigid Body", "Cloth", "Collision", "Force Field", "Wind", "Vortex", "Turbulence", "Drag", "Mass", "Friction", "Bounciness", "Bake"),
+             "Constraints" to listOf("Constraints", "Track To", "Copy Location", "Copy Rotation", "Copy Scale", "Limit", "IK", "Child Of", "Damped Track", "Influence"),
+-            "Data" to listOf("Data", "Bone Collections", "Vertex Groups", "Shape Keys", "UV Maps", "Normals", "Camera", "Focal Length", "DOF", "Light", "Power", "Curve", "Text", "Font", "Extrude", "Bevel", "Armature", "Mesh", "Shade Smooth", "Lens", "Type", "Focal Length", "Ortho Scale", "Sensor Width", "Clip Start", "Clip End", "◆ Keyframe Focal Length", "Depth of Field", "Focus Distance", "F-Stop", "Focus Object", "Light", "Radius / Size", "◆ Keyframe Power", "Spot Size", "Spot Blend", "Area Shape", "Area Size Y", "Sun Angle", "Cast Shadows", "Shape", "Resolution U", "Fill closed splines (2D)", "Geometry", "Extrude", "Bevel Depth", "Bevel Resolution", "Fill Caps", "Text", "Edit Text · Tab", "3D Text Studio…", "Body", "Font", "Family", "Reset Style Fonts", "Paragraph", "Reset Spacing", "Align X", "Align Y", "Character Spacing", "Word Spacing", "Line Spacing", "Offset X", "Offset Y", "Transform", "Size", "Shear", "Text on Curve", "Curve", "Spline", "Reverse Direction", "Path Offset %", "Clear Path", "Deform", "Add Bend", "Add Twist", "Modifiers…", "Convert", "Mesh · Keep Original", "Convert to Mesh…", "Font Style", "Small Caps (whole text)", "Small Caps Scale", "Underline (whole text)", "Underline Position", "Underline Thickness", "Text Box", "Width", "Height", "Overflow", "Fill Mode", "Offset", "Profile Exponent", "Reset Geometry", "Skeleton", "Display As", "In Front", "Show Names", "Bone properties…"),
++            "Visual Effects" to Effect30.names,
++            "Data" to listOf("Data","Grease Pencil","Onion Skinning","Lattice","Volume","Point Cloud", "Bone Collections", "Vertex Groups", "Shape Keys", "UV Maps", "Normals", "Camera", "Focal Length", "DOF", "Light", "Power", "Curve", "Text", "Font", "Extrude", "Bevel", "Armature", "Mesh", "Shade Smooth", "Lens", "Type", "Focal Length", "Ortho Scale", "Sensor Width", "Clip Start", "Clip End", "◆ Keyframe Focal Length", "Depth of Field", "Focus Distance", "F-Stop", "Focus Object", "Light", "Radius / Size", "◆ Keyframe Power", "Spot Size", "Spot Blend", "Area Shape", "Area Size Y", "Sun Angle", "Cast Shadows", "Shape", "Resolution U", "Fill closed splines (2D)", "Geometry", "Extrude", "Bevel Depth", "Bevel Resolution", "Fill Caps", "Text", "Edit Text · Tab", "3D Text Studio…", "Body", "Font", "Family", "Reset Style Fonts", "Paragraph", "Reset Spacing", "Align X", "Align Y", "Character Spacing", "Word Spacing", "Line Spacing", "Offset X", "Offset Y", "Transform", "Size", "Shear", "Text on Curve", "Curve", "Spline", "Reverse Direction", "Path Offset %", "Clear Path", "Deform", "Add Bend", "Add Twist", "Modifiers…", "Convert", "Mesh · Keep Original", "Convert to Mesh…", "Font Style", "Small Caps (whole text)", "Small Caps Scale", "Underline (whole text)", "Underline Position", "Underline Thickness", "Text Box", "Width", "Height", "Overflow", "Fill Mode", "Offset", "Profile Exponent", "Reset Geometry", "Skeleton", "Display As", "In Front", "Show Names", "Bone properties…"),
+             "Bone Constraints" to listOf("Bone Constraints","IK / FK","Pole Target","Iterations","Use Tail","Influence","Chain Length"),
+             "Bone" to listOf("Bone", "Relations", "Roll", "Deform", "IK", "Limits", "Stiffness", "Stretch", "Envelope", "Parent", "Connected"),
+             "Material" to listOf("Material", "Principled BSDF", "Base Color", "Metallic", "Roughness", "IOR", "Transmission", "Emission", "Alpha", "Shader Nodes", "Use Nodes", "Thin Film", "Coat", "Sheen", "Subsurface", "Specular", "Anisotropic", "Preview", "Backface Culling"),
+@@ -520,10 +522,12 @@
+         val a=target6()
+         val arm=a?.armature
+         val bone=arm!=null && arm.activeBone in arm.bones.indices && ed.arm.obj===a && ed.arm.mode!=ArmEdit.M.NONE
++        val hasDrawing=a?.modifiers?.any{it.drawing?.layers?.isNotEmpty()==true}==true
++        if(current=="Visual Effects" && !hasDrawing)current="Data"
+         val rig=ed.workspace=="Rigging"
+-        if(!(rig && current=="Data"))current=PropertyContext.resolve(current,a?.type,bone)
++        if(!((rig || a?.type==ObjectType.EMPTY) && current=="Data"))current=PropertyContext.resolve(current,a?.type,bone)
+         tabButtons.forEach{(n,b)->
+-            b.visibility=if(PropertyContext.visible(n,a?.type,bone) || (rig && n=="Data"))View.VISIBLE else View.GONE
++            b.visibility=if((n!="Visual Effects" || hasDrawing) && (PropertyContext.visible(n,a?.type,bone) || (rig && n=="Data") || (n=="Data" && a?.type==ObjectType.EMPTY)))View.VISIBLE else View.GONE
+             b.active=n==current
+             b.tint=PropertyContext.tint(n,T.TEXT)
+             if(n=="Data"){b.icon=PropertyContext.icon(a?.type);b.contentDescription=b.icon+" data"}
+@@ -2577,6 +2581,34 @@
+             }
+             "Data" -> {
+                 if (a == null) { label(content, "No active object"); return }
++                if(a.type==ObjectType.MESH && a.mesh!=null){
++                    drawingPanel30(a,false)
++                    section("Volume, Lattice and Point Cloud",false){p->
++                        for(type in listOf(ModType.MESH_TO_VOLUME,ModType.VOLUME_TO_MESH,ModType.LATTICE)){
++                            val md=a.modifiers.firstOrNull{it.type==type}
++                            if(md==null)button(p,"Add "+type.label){
++                                val next=ed.addModifier(type,a)
++                                if(type==ModType.LATTICE)next?.p?.set("grid",1f)
++                                builtKey="";refresh()
++                            }else{
++                                label(p,type.label)
++                                specUI(p,md,a)
++                            }
++                        }
++                        button(p,"Create Point Cloud Mesh"){
++                            val src=a.mesh!!
++                            if(src.verts.size>12000 || src.verts.isEmpty()){toast("Select 1–12000 points");return@button}
++                            val inst=Modifier(ModType.PARTICLE_INSTANCE)
++                            inst.p["amount"]=1f;inst.p["offset"]=0f
++                            val mesh=Simulation15.instances(Mesh.cube(),src.verts,inst,.015f)
++                            ed.pushUndo("Point Cloud Mesh")
++                            val sc=ed.scene
++                            val next=SceneObject(sc.newId(),sc.uniqueName("Points"),ObjectType.MESH)
++                            next.mesh=mesh;next.location=a.location;next.rotation=a.rotation;next.scale=a.scale
++                            sc.objects.add(next);sc.select(next);ed.dirty=true;builtKey="";ed.changed("scene");refresh()
++                        }
++                    }
++                }
+                 when (a.type) {
+                     ObjectType.MESH -> section("Mesh") { p -> val m = a.mesh!!
+                         label(p, "Vertices: ${m.verts.size}   Edges: ${m.edges().size / 2}   Faces: ${m.faces.size}", T.TEXT)
+@@ -2742,6 +2774,7 @@
+                 if (a.type == ObjectType.MESH) { meshLayers(a); buildVertexGroups(a); buildShapeKeys(a) }
+             }
+             "Constraints" -> buildConstraints(a)
++            "Visual Effects" -> if(a!=null)drawingPanel30(a,true)
+             "Physics" -> buildPhysics(a)
+             "Particles" -> buildParticles(a)
+             "Bone","Bone Constraints" -> buildBone(a)
+@@ -3494,6 +3527,7 @@
+                     fun changeDrawing(title:String,fn:(Drawing43)->Unit){
+                         try{
+                             val next=md.drawing?.copy()?:Drawing43()
++                            if(next.layers.getOrNull(next.active)?.locked==true && title !in listOf("Select Stroke Layer","Layer Visibility")){toast("Unlock layer in Data");return}
+                             fn(next);next.version++
+                             updateStack(title){md.drawing=next}
+                         }catch(e:Exception){Toast.makeText(context,e.message,Toast.LENGTH_LONG).show()}
+@@ -5089,6 +5123,101 @@
+             button(p,"Remove Fluid"){ed.removeModifier(o,o.modifiers.indexOf(d));builtKey="";refresh()}
+         }
+     }
++    private var plane30=0
++    @Volatile private var previewRequest30=0
++    private fun drawingPanel30(o:SceneObject,fx:Boolean){
++        val frame=ed.scene.frame
++        val md=o.modifiers.firstOrNull{it.drawing?.layers?.isNotEmpty()==true}
++        val d=md?.drawing
++        fun refresh30(){o.invalidateEval();ed.dirty=true;builtKey="";ed.changed("scene");refresh()}
++        if(md==null || d==null){
++            section("Grease Pencil"){p->
++                button(p,"Create Drawing from Mesh Edges"){
++                    runCatching{
++                        val next=Modifier(ModType.GP_ARRAY,"Grease Pencil")
++                        next.p["count"]=1f
++                        val keys=Drawing43()
++                        keys.capture(requireNotNull(o.mesh),frame,next)
++                        next.drawing=keys
++                        ed.pushUndo("Create Grease Pencil Drawing")
++                        synchronized(ed){o.modifiers.add(0,next)}
++                        refresh30()
++                    }.onFailure{toast(it.message?:"Drawing failed")}
++                }
++            }
++            return
++        }
++        val layer=d.layers[d.active]
++        fun changed(){d.version++;o.invalidateEval();ed.dirty=true;ed.changed("transform")}
++        fun change(name:String,op:()->Unit){
++            synchronized(ed){ed.pushUndo(name);op();d.version++}
++            refresh30()
++        }
++        section(if(fx)"Visual Effects" else "Grease Pencil"){p->
++            val image=ImageView(context).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Drawing preview";setBackgroundColor(0xff24272a.toInt())}
++            p.addView(image,LayoutParams(-1,T.dp(170)))
++            fun render(export:Boolean){
++                val snapshot=d.copy();val axis=plane30;val ticket=++previewRequest30
++                val n=if(export)1024 else 320
++                worker30.execute{
++                    if(!export && ticket!=previewRequest30)return@execute
++                    runCatching{
++                        val data=DrawingPreview30.render(snapshot,frame,n,axis,!export)
++                        if(export){
++                            val bytes=PaintImage21.png(n,n,data)
++                            post{onFile15?.invoke("Drawing_"+frame+".png",bytes,{})}
++                        }else post{if(ticket==previewRequest30 && image.isAttachedToWindow)image.setImageBitmap(android.graphics.Bitmap.createBitmap(data,n,n,android.graphics.Bitmap.Config.ARGB_8888))}
++                    }.onFailure{post{toast(it.message?:"Preview failed")}}
++                }
++            }
++            render(false)
++            choice(p,"View",listOf("XY","XZ","YZ"),{plane30}){plane30=it;render(false)}
++            button(p,"Refresh Preview"){render(false)}
++            button(p,"Export Drawing PNG · 1024"){render(true)}
++            if(fx){
++                button(p,"Add Effect"){
++                    if(d.effects.size>=32)toast("32 effects maximum") else Dialogs.choice(context,"Visual Effects",Effect30.names){i->change("Add Effect"){d.effects.add(Effect30(i))}}
++                }
++                label(p,"Applied to the drawing preview and PNG export.")
++                d.effects.forEachIndexed{i,e->
++                    val name=Effect30.names[e.type]
++                    check(p,name,{e.enabled}){e.enabled=it;changed();render(false)}
++                    num(p,if(e.type==2)"Axis · 1–16 X, 17–32 Y" else "Amount",{e.amount},{e.amount=it;changed();render(false)},1f,0f,32f)
++                    button(p,"Manage "+name){
++                        val options=listOf("Move Up","Move Down","Duplicate","Remove")
++                        Dialogs.choice(context,name,options){k->change(options[k]){
++                            when(k){
++                                0,1->java.util.Collections.swap(d.effects,i,(i+if(k==0)-1 else 1).coerceIn(d.effects.indices))
++                                2->if(d.effects.size<32)d.effects.add(i+1,e.copy())
++                                else->d.effects.removeAt(i)
++                            }
++                        }}
++                    }
++                }
++            }else{
++                button(p,"Visual Effects…"){current="Visual Effects";builtKey="";refresh()}
++                choice(p,"Layer",d.layers.map{it.name},{d.active}){k->change("Active Layer"){d.active=k}}
++                check(p,"Onion Skinning",{d.onion}){d.onion=it;changed();render(false)}
++                check(p,"Visible",{layer.visible}){layer.visible=it;changed();render(false)}
++                check(p,"Lock Layer",{layer.locked}){v->change("Layer Lock"){layer.locked=v}}
++                button(p,"Add Layer"){change("Add Layer"){d.add("Layer "+(d.layers.size+1))}}
++                if(!layer.locked){
++                    textRow(p,"Name",{layer.name}){v->if(v.isNotBlank())change("Rename Layer"){layer.name=v}}
++                    num(p,"Preview Opacity",{layer.opacity},{layer.opacity=it;changed();render(false)},.05f,0f,1f)
++                    num(p,"Thickness",{layer.thickness},{layer.thickness=it;changed();render(false)},.1f,.01f,10f)
++                    vec(p,"Location",{layer.offset},{layer.offset=it;changed();render(false)},.05f)
++                    vec(p,"Rotation",{layer.rotation},{layer.rotation=it;changed();render(false)},5f,"°")
++                    vec(p,"Scale",{layer.scale},{layer.scale=it;changed();render(false)},.05f)
++                    button(p,"Capture Mesh · Frame "+frame){
++                        runCatching{change("Capture Drawing"){d.capture(requireNotNull(o.mesh),frame,md)}}.onFailure{toast(it.message?:"Capture failed")}
++                    }
++                    button(p,"Insert Blank Frame"){change("Blank Frame"){layer.keys[frame]=emptyList()}}
++                    if(layer.keys.containsKey(frame))button(p,"Delete Frame"){change("Delete Frame"){layer.keys.remove(frame)}}
++                    if(d.layers.size>1)button(p,"Remove Layer"){change("Remove Layer"){d.layers.removeAt(d.active);d.active=d.active.coerceAtMost(d.layers.lastIndex)}}
++                }
++            }
++        }
++    }
+     private fun buildPhysics(a: SceneObject?) {
+         val sc = ed.scene
+         if (a != null && a.hasGeometry) {
+diff -urN before30/app/src/test/java/com/bms/studio/core/Effects30Test.kt current/app/src/test/java/com/bms/studio/core/Effects30Test.kt
+--- before30/app/src/test/java/com/bms/studio/core/Effects30Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Effects30Test.kt	2026-12-29 16:12:51.252068805 +0000
+@@ -0,0 +1,45 @@
++package com.bms.studio.core
++import org.junit.Test
++import org.junit.Assert.*
++class Effects30Test {
++    @Test fun layers(){
++        val d=Drawing43()
++        val l=d.add("Ink")
++        l.keys[2]=listOf(listOf(Vec3.ZERO,Vec3.Y))
++        l.offset=Vec3.X;l.scale=Vec3(1f,2f,1f)
++        l.opacity=.7f;l.thickness=1.5f;l.locked=true
++        d.effects.add(Effect30(2));d.onion=true
++        val copy=Drawing43.read(d.copy().json())
++        val layer=copy.layers.single()
++        assertEquals(Vec3(1f,2f,0f),layer.transformed(3).single().last())
++        assertTrue(layer.transformed(1).isEmpty())
++        assertTrue(copy.onion && layer.locked)
++        assertEquals(.7f,layer.opacity,.001f)
++        assertEquals(2,copy.effects.single().type)
++        val md=Modifier(ModType.GP_ARRAY)
++        md.p["count"]=1f;md.drawing=copy
++        val out=Strokes12.evaluate(Mesh.cube(),md,2)
++        assertEquals(1.5f,out.strokeWidths!!.first(),.001f)
++    }
++    @Test fun stack(){
++        val p=IntArray(64*64)
++        p[8*64+4]=0xffff0000.toInt()
++        val f=Effect30(2)
++        val flip=Effects30.apply(p,64,listOf(f))
++        assertEquals(p[8*64+4],flip[8*64+59])
++        assertArrayEquals(p,Effects30.apply(flip,64,listOf(f)))
++        f.enabled=false
++        assertArrayEquals(p,Effects30.apply(p,64,listOf(f)))
++        val blur=Effects30.apply(p,64,listOf(Effect30(0,1f)))
++        assertEquals(9,blur.count{it ushr 24>0})
++    }
++    @Test fun effects(){
++        val src=IntArray(96*96){if(it%96 in 25..55 && it/96 in 10..44)0xff88aaff.toInt() else 0}
++        for(i in Effect30.names.indices){
++            val effect=Effect30(i,7f)
++            val out=Effects30.apply(src,96,listOf(effect))
++            assertFalse(Effect30.names[i],src.contentEquals(out))
++            assertArrayEquals(out,Effects30.apply(src,96,listOf(effect)))
++        }
++    }
++}
+diff -urN before30/docs/Properties-Phase30.md current/docs/Properties-Phase30.md
+--- before30/docs/Properties-Phase30.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase30.md	2026-12-29 16:12:51.255283241 +0000
+@@ -0,0 +1,6 @@
++# BMS 1.87.45 • Drawing and effects
++On a mesh, open Data → Grease Pencil → Create Drawing from Mesh Edges. Capture keys, add layers, set visibility, lock, position, rotation, scale and thickness. The preview shows neighbouring keys in green and red. Select XY, XZ or YZ.
++
++Open Visual Effects to add, reorder, mute or remove up to 32 effects. The preview uses a shared background worker and drops superseded requests. Export saves a transparent 1024 pixel PNG without onion guides. Preview colors follow a fixed slot palette. These mobile image filters do not affect the main 3D render. No Blender shader parity is claimed.
++
++Data exposes volume and lattice modifiers, a point cloud conversion using cube meshes, and Empty display controls. These use the existing BMS object model. Independent Blender object datablocks, masks and full device benchmarking remain outside this release.
+diff -urN before30/tools/check_effects30.py current/tools/check_effects30.py
+--- before30/tools/check_effects30.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/check_effects30.py	2026-12-29 16:12:51.253848579 +0000
+@@ -0,0 +1,14 @@
++import bpy
++assert bpy.app.version[:2]==(4,3)
++types=bpy.types.ShaderFx.bl_rna.properties['type'].enum_items.keys()
++for key in ('BLUR','COLORIZE','FLIP','GLOW','PIXEL','RIM','SHADOW','SWIRL','WAVE'):
++    assert 'FX_'+key in types,types
++bpy.ops.wm.read_factory_settings(use_empty=True)
++bpy.ops.object.grease_pencil_add(type='EMPTY')
++gp=bpy.context.object.data
++l=gp.layers.new('Ink',set_active=True)
++l.frames.new(2)
++l.opacity=.7
++l.lock=True
++assert l.lock and abs(l.opacity-.7)<1e-5 and l.frames[0].frame_number==2
++print('Blender 4.3 layers and nine shader effect identifiers verified')
