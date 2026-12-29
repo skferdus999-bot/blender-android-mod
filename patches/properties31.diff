@@ -1,0 +1,598 @@
+diff -urN new/.github/workflows/viewport.yml phase31/.github/workflows/viewport.yml
+--- new/.github/workflows/viewport.yml	2026-12-29 17:00:55.806932571 +0000
++++ phase31/.github/workflows/viewport.yml	2026-12-29 17:30:25.186588315 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase30-1.87.46
++          name: BMS-Properties-Phase31-1.87.47
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN new/app/build.gradle.kts phase31/app/build.gradle.kts
+--- new/app/build.gradle.kts	2026-12-29 17:00:55.805205068 +0000
++++ phase31/app/build.gradle.kts	2026-12-29 17:30:25.186161218 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 203
+-        versionName = "1.87.46-properties-phase30"
++        versionCode = 204
++        versionName = "1.87.47-properties-phase31"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN new/app/src/main/java/com/bms/studio/Editor.kt phase31/app/src/main/java/com/bms/studio/Editor.kt
+--- new/app/src/main/java/com/bms/studio/Editor.kt	2026-12-29 16:58:24.840389784 +0000
++++ phase31/app/src/main/java/com/bms/studio/Editor.kt	2026-12-29 17:27:59.753851040 +0000
+@@ -303,7 +303,7 @@
+                 cam.frame((mn + mx) * 0.5f, maxOf(0.3f, (mx - mn).length() / 2)); changed("view"); return
+             }
+         }
+-        val objs = (if (all) scene.objects else scene.selected()).filter { scene.isVisible(it) }
++        val objs = (if (all) scene.objects else scene.selected()).filter { scene.isVisible(it) && localViewIds?.contains(it.id)!=false }
+         if (objs.isEmpty()) { if (!all) frameSelected(true); return }
+         var mn = Vec3(1e9f, 1e9f, 1e9f); var mx = -mn
+         for (o in objs) {
+diff -urN new/app/src/main/java/com/bms/studio/MainActivity.kt phase31/app/src/main/java/com/bms/studio/MainActivity.kt
+--- new/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-29 16:58:24.835792790 +0000
++++ phase31/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-29 17:29:57.483906973 +0000
+@@ -803,6 +803,7 @@
+             val rs = HorizontalScrollView(this).apply { addView(right); isHorizontalScrollBarEnabled = false }
+             header.addView(rs, LinearLayout.LayoutParams(0, -1, 0.9f)); rs.post { rs.fullScroll(View.FOCUS_LEFT) }
+         } else header.addView(right)
++        if(!tools31 && header.childCount>1)header.getChildAt(header.childCount-1).visibility=View.GONE
+     }
+ 
+     private fun buildToolbar() {
+@@ -1069,15 +1070,352 @@
+             }})
+         )
+     }
+-    private fun viewMenu() = listOf(
++    private var hud31=true
++    private var tools31=true
++    private var viewer31:ImageView?=null
++    private var exporting31=false
++    private fun view31():List<MI>{
++        val c=ed.cam
++        val s=ed.scene
++        val fmt=s.output6.format
++        fun update(){ed.changed("view")}
++        fun move(action:()->Unit){c.exitCamera();action();c.viewName="User";update()}
++        val directions=listOf("Left","Right","Up","Down")
++        val axes=listOf("Top","Bottom","Front","Back","Right","Left")
++        fun navigation():List<MI>{
++            val result=mutableListOf<MI>()
++            directions.forEachIndexed{i,name->result.add(MI("Orbit "+name){move{
++                c.yaw+=listOf(-15f,15f,0f,0f)[i]
++                c.pitch=(c.pitch+listOf(0f,0f,15f,-15f)[i]).coerceIn(-90f,90f)
++            }})}
++            result.add(MI("Orbit Opposite","Numpad 9"){move{c.yaw+=180f;c.pitch= -c.pitch}})
++            result.add(MI("Roll Left"){move{c.roll31+=15f}})
++            result.add(MI("Roll Right"){move{c.roll31-=15f}})
++            directions.forEachIndexed{i,name->result.add(MI("Pan "+name){move{
++                c.pan(listOf(48f,-48f,0f,0f)[i],listOf(0f,0f,48f,-48f)[i])
++            }})}
++            result.add(MI("Zoom In","Numpad +"){if(c.sceneCamera!=null)c.zoom31=min(32f,c.zoom31*1.2f) else c.zoom(1f/1.2f);update()})
++            result.add(MI("Zoom Out","Numpad -"){if(c.sceneCamera!=null)c.zoom31=max(.05f,c.zoom31/1.2f) else c.zoom(1.2f);update()})
++            result.add(MI("Zoom Region…","Shift B"){region31(0)})
++            result.add(MI("Dolly View…"){Dialogs.number(this,"Dolly distance",c.distance*.1f,false){v->move{c.target=c.target+c.forward*v}}})
++            result.add(MI("Zoom Camera 1:1",enabled=s.renderCamera()!=null){
++                c.sceneCamera=s.renderCamera()
++                val sz=s.renderSize()
++                c.zoom31=max(sz[0].toFloat()/max(1,c.width),sz[1].toFloat()/max(1,c.height)).coerceIn(.05f,32f)
++                update()
++            })
++            result.add(MI("Fly Navigation"){travel31(false)})
++            result.add(MI("Walk Navigation"){travel31(true)})
++            return result
++        }
++        return listOf(
++            MI("Toolbar","T",checked=toolbarScroll.visibility==View.VISIBLE){
++                val show=toolbarScroll.visibility!=View.VISIBLE
++                toolbarScroll.visibility=if(show)View.VISIBLE else View.GONE
++                overlay.leftInset=if(show)T.dp(44f) else 0f;overlay.invalidate()
++            },
++            MI("Tool Settings",checked=tools31){tools31=!tools31;buildHeader()},
++            MI("Asset Shelf"){brushShelf.show()},
++            MI("Adjust Last Operation","F9",checked=hud31){hud31=!hud31;refreshRedo()},
++            MI("Viewer Node",checked=viewer31!=null){
++                val old=viewer31
++                if(old!=null){work.removeView(old);viewer31=null}
++                else{
++                    val bm=renderCtl.bitmap(2)
++                    if(bm==null)toast("Connect a Viewer node and render first")
++                    else{
++                        val image=ImageView(this)
++                        image.setImageBitmap(bm);image.setBackgroundColor(0xff191919.toInt())
++                        image.setOnClickListener{work.removeView(image);viewer31=null}
++                        work.addView(image,FrameLayout.LayoutParams(work.width/2,work.height/2,Gravity.CENTER));viewer31=image
++                    }
++                }
++            },
++            MI("Frame Selected (Quad View)"){ed.frameSelected(false);tiles31(4)},
++            MI("Local View",sub={listOf(
++                MI("Toggle Local View","Numpad /",checked=ed.localViewIds!=null){toggleLocalView()},
++                MI("Remove from Local View",enabled=ed.localViewIds!=null){
++                    val left=ed.localViewIds.orEmpty()-s.selected().map{it.id}.toSet()
++                    if(left.isEmpty())toggleLocalView() else {ed.localViewIds=left;update()}
++                })}),
++            MI("Cameras",sub={listOf(
++                MI("Set Active Object as Camera","Ctrl Numpad 0",enabled=s.active?.type==ObjectType.CAMERA){setActiveCamera()},
++                MI("Active Camera","Numpad 0"){overlay.toggleCameraView()},
++                MI("Frame Camera Bounds","Home",enabled=s.renderCamera()!=null){c.sceneCamera=s.renderCamera();c.zoom31=1f;update()}
++            )}),
++            MI("Navigation",sub={navigation()}),
++            MI("Align View",sub={listOf(
++                MI("Align View to Active",sub={axes.map{name->MI(name,enabled=s.active!=null){active31(name)}}}),
++                MI("Align Active Camera to View","Ctrl Alt Numpad 0",enabled=s.renderCamera()!=null){camera31(false)},
++                MI("Align Active Camera to Selected",enabled=s.renderCamera()!=null && s.selected().isNotEmpty()){camera31(true)},
++                MI("Center Cursor and Frame All","Shift C"){s.cursor=Vec3.ZERO;c.lock31=null;ed.frameSelected(true)},
++                MI("Center View to Cursor"){move{c.lock31=null;c.target=s.cursor}},
++                MI("View Lock to Active",enabled=s.active!=null){val id=s.activeId;move{c.lock31={ed.scene.byId(id)?.let{ed.scene.worldLocation(it)}}}},
++                MI("View Lock Clear",enabled=c.lock31!=null){c.lock31=null;update()}
++            )}),
++            MI("View Regions",sub={listOf(
++                MI("Clipping Region…","Alt B",checked=renderer.clip31!=null){if(renderer.clip31!=null){renderer.clip31=null;update()}else region31(1)},
++                MI("Render Region…","Ctrl B",checked=fmt.region){region31(2)},
++                MI("Clear Render Region","Ctrl Alt B"){ed.pushUndo("Clear Render Region");fmt.region=false;ed.dirty=true;ed.changed("scene")}
++            )}),
++            MI("Play Animation","Space",checked=ed.playing){if(ed.playing)ed.pause() else ed.play()},
++            MI("Viewport Render Image",enabled=!exporting31){export31(0)},
++            MI("Viewport Render Animation",enabled=!exporting31){export31(1)},
++            MI("Viewport Render Keyframes",enabled=!exporting31){export31(2)},
++            MI("Area",sub={listOf(
++                MI("Toggle Quad View","Ctrl Alt Q"){tiles31(4)},
++                MI("Vertical Split"){tiles31(2)},
++                MI("Horizontal Split"){tiles31(1)},
++                MI("Toggle Maximize Area","Ctrl Space",checked=fullscreenViewport){toggleFullscreenViewport()},
++                MI("Toggle Fullscreen Area"){toggleFullscreenViewport();window.decorView.systemUiVisibility=if(fullscreenViewport)5894 else 0}
++            )}), MI.SEP)
++    }
++    private fun active31(name:String){
++        val o=ed.scene.active?:return
++        val w=ed.scene.worldMatrix(o)
++        val a=em.mesh?.takeIf{em.active}?.let{TransformOrientation.normalAxes(it,w)}?:TransformOrientation.localAxes(w)
++        val back=when(name){"Top"->a[2];"Bottom"-> -a[2];"Left"-> -a[0];"Right"->a[0];"Front"-> -a[1];else->a[1]}
++        val up=when(name){"Top"->a[1];"Bottom"-> -a[1];else->a[2]}
++        val q=View31Math.angles(back,up)
++        ed.cam.apply{exitCamera();lock31=null;target=ed.selectionPivot()?:ed.scene.worldLocation(o)
++            yaw=q.x;pitch=q.y;roll31=q.z;ortho=true;viewName="Active "+name}
++        ed.changed("view")
++    }
++    private fun camera31(selected:Boolean){
++        val s=ed.scene
++        val o=s.renderCamera()?:return
++        val c=ed.cam
++        c.update()
++        val m=if(selected)s.worldMatrix(o) else M4.identity()
++        if(selected){
++            val points=ArrayList<Vec3>()
++            for(obj in s.selected())if(obj!==o){
++                val world=s.worldMatrix(obj)
++                val mesh=if(em.active && obj===em.obj)em.mesh else obj.evaluated()
++                if(mesh==null)points.add(s.worldLocation(obj))
++                else if(em.active && obj===em.obj)mesh.selV.forEach{points.add(M4.transformPoint(world,mesh.verts[it]))}
++                else mesh.verts.forEach{points.add(M4.transformPoint(world,it))}
++            }
++            if(points.isEmpty())return toast("Select geometry first")
++            val cd=o.camera?:return
++            val fmt=s.output6.format
++            val aspect=s.resX.toFloat()/max(1,s.resY)*fmt.pixelX/fmt.pixelY
++            val center=points.fold(Vec3.ZERO){a,p->a+p}/points.size.toFloat()
++            val radius=max(.01f,points.maxOf{(it-center).length()})
++            ed.pushUndo("Frame Camera Selection")
++            val frame=cd.optics.projection(cd,aspect)
++            val half=min(frame.w,frame.h).coerceAtLeast(.0001f)
++            if(cd.ortho)cd.orthoScale*=radius*1.05f/half
++            val dist=radius+cd.clipStart+if(cd.ortho)1f else radius*1.05f/half
++            val pos=center+M4.transformDir(m,Vec3.Z).normalized()*dist
++            m[12]=pos.x;m[13]=pos.y;m[14]=pos.z
++        }else{
++            ed.pushUndo("Align Scene Camera")
++            val axes=listOf(c.right,c.up,-c.forward,c.eye)
++            for(i in axes.indices)for(j in 0..2)m[4*i+j]=axes[i][j]
++        }
++        val local=s.parentSpace(o)?.let{M4.mul(M4.invert(it),m)}?:m
++        o.location=Vec3(local[12],local[13],local[14]);o.rotation=M4.eulerFromMatrix(local)
++        c.sceneCamera=o;c.zoom31=1f;ed.dirty=true;ed.changed("scene")
++    }
++    private fun region31(mode:Int){
++        val layer=FrameLayout(this)
++        val rect=View(this).apply{setBackgroundColor(0x665dafff)}
++        layer.addView(rect,FrameLayout.LayoutParams(1,1))
++        work.addView(layer,FrameLayout.LayoutParams(-1,-1))
++        toast("Drag a rectangle · Tap to cancel")
++        var x=0f;var y=0f
++        layer.setOnTouchListener{_,e->
++            when(e.actionMasked){
++                MotionEvent.ACTION_DOWN->{x=e.x;y=e.y}
++                MotionEvent.ACTION_MOVE->{
++                    rect.x=min(x,e.x);rect.y=min(y,e.y)
++                    rect.layoutParams=FrameLayout.LayoutParams(kotlin.math.abs(x-e.x).toInt(),kotlin.math.abs(y-e.y).toInt())
++                }
++                MotionEvent.ACTION_CANCEL->work.removeView(layer)
++                MotionEvent.ACTION_UP->{
++                    val b=View31Math.box(x,y,e.x,e.y,layer.width,layer.height)
++                    work.removeView(layer)
++                    if(b!=null){
++                        val c=ed.cam
++                        when(mode){
++                            0->{c.lock31=null;c.pan((1-b[0]-b[2])*c.width*.5f,(1-b[1]-b[3])*c.height*.5f);c.zoom(max(b[2]-b[0],b[3]-b[1]))}
++                            1->renderer.clip31=b
++                            else->{
++                                val s=ed.scene
++                                val f=s.output6.format
++                                val ratio=s.resX.toFloat()/max(1,s.resY)*f.pixelX/f.pixelY
++                                val screen=c.width.toFloat()/max(1,c.height)
++                                val sx=if(c.sceneCamera==null)1f else min(1f,ratio/screen)*c.zoom31
++                                val sy=if(c.sceneCamera==null)1f else min(1f,screen/ratio)*c.zoom31
++                                fun tx(a:Float)=((a-.5f)/sx+.5f).coerceIn(0f,1f)
++                                fun ty(a:Float)=((.5f-a)/sy+.5f).coerceIn(0f,1f)
++                                if(tx(b[0])<tx(b[2]) && ty(b[3])<ty(b[1])){
++                                    ed.pushUndo("Render Region")
++                                    f.left=tx(b[0]);f.right=tx(b[2]);f.bottom=ty(b[3]);f.top=ty(b[1]);f.region=true
++                                    ed.dirty=true;toast("Render region set")
++                                }else toast("Outside camera frame")
++                            }
++                        }
++                        ed.changed("view")
++                    }
++                }
++            }
++            true
++        }
++    }
++    private fun travel31(walk:Boolean){
++        val c=ed.cam
++        c.exitCamera();c.lock31=null;c.ortho=false;c.update()
++        val panel=FrameLayout(this)
++        work.addView(panel,FrameLayout.LayoutParams(-1,-1))
++        var x=0f;var y=0f
++        panel.setOnTouchListener{_,e->
++            if(e.actionMasked==MotionEvent.ACTION_MOVE){
++                val eye=c.eye
++                c.orbit(e.x-x,e.y-y);c.update()
++                c.target=eye-c.eyeDir()*c.distance
++                c.update();ed.changed("view")
++            }
++            x=e.x;y=e.y;true
++        }
++        val bar=LinearLayout(this)
++        panel.addView(bar,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
++        val captions=listOf("←","↑","↓","→","＋","−","Done")
++        captions.forEachIndexed{i,label->
++            val btn=Button(this)
++            btn.text=label
++            bar.addView(btn,LinearLayout.LayoutParams(T.dp(if(i==6)72 else 42),T.dp(48)))
++            val tick=object:Runnable{
++                override fun run(){
++                    if(!panel.isAttachedToWindow|| !btn.isPressed)return
++                    val forward=if(walk)Vec3(c.forward.x,c.forward.y,0f).normalized() else c.forward
++                    val axis=if(walk)Vec3.Z else c.up
++                    val right=if(walk)forward.cross(Vec3.Z).normalized() else c.right
++                    c.target=c.target+listOf(-right,forward,-forward,right,axis,-axis)[i]*max(.002f,c.distance*.012f)
++                    c.update();ed.changed("view");btn.postDelayed(this,24)
++                }
++            }
++            if(i==6)btn.setOnClickListener{work.removeView(panel)}
++            else btn.setOnTouchListener{v,e->
++                v.isPressed=e.actionMasked==MotionEvent.ACTION_DOWN||e.actionMasked==MotionEvent.ACTION_MOVE
++                if(e.actionMasked==MotionEvent.ACTION_DOWN)tick.run()
++                true
++            }
++        }
++        toast(if(walk)"Walk · Drag to look" else "Fly · Drag to look")
++    }
++    private fun tiles31(mode:Int){
++        val panel=LinearLayout(this)
++        panel.orientation=LinearLayout.VERTICAL
++        panel.setBackgroundColor(0xff141414.toInt())
++        work.addView(panel,FrameLayout.LayoutParams(-1,-1))
++        val cols=if(mode==1)1 else 2
++        val rows=if(mode==2)1 else 2
++        val c=ed.cam
++        repeat(rows){row->
++            val line=LinearLayout(this)
++            panel.addView(line,LinearLayout.LayoutParams(-1,0,1f))
++            repeat(cols){col->
++                val cell=ImageView(this)
++                line.addView(cell,LinearLayout.LayoutParams(0,-1,1f).apply{setMargins(2,2,2,2)})
++                val v=com.bms.studio.viewport.ViewCamera()
++                v.target=c.target;v.distance=c.distance;v.width=c.width;v.height=c.height
++                val i=row*cols+col
++                if(i<rows*cols-1)v.setView(listOf("Top","Front","Right")[i])
++                else {v.yaw=c.yaw;v.pitch=c.pitch;v.ortho=c.ortho;v.roll31=c.roll31}
++                var busy=false
++                var pending=false
++                fun draw(){
++                    if(busy){pending=true;return}
++                    busy=true
++                    glView.queueEvent{
++                        val image=runCatching{renderer.snapshot31(v,800)}.getOrNull()
++                        handler.post{
++                            busy=false
++                            if(panel.parent!=null){
++                                if(image!=null)cell.setImageBitmap(image) else{work.removeView(panel);toast("Viewport capture failed")}
++                                if(pending){pending=false;draw()}
++                            }
++                            glView.requestRender()
++                        }
++                    }
++                }
++                draw()
++                var x=0f;var y=0f;var moved=false
++                cell.setOnTouchListener{_,e->
++                    when(e.actionMasked){
++                        MotionEvent.ACTION_DOWN->{x=e.x;y=e.y;moved=false}
++                        MotionEvent.ACTION_MOVE->if(moved||kotlin.math.abs(x-e.x)+kotlin.math.abs(y-e.y)>8){
++                            moved=true;v.orbit(e.x-x,e.y-y);x=e.x;y=e.y;draw()
++                        }
++                        MotionEvent.ACTION_UP->if(!moved){
++                            c.exitCamera();c.yaw=v.yaw;c.pitch=v.pitch;c.roll31=v.roll31;c.ortho=v.ortho;c.viewName=v.viewName
++                            work.removeView(panel);ed.changed("view")
++                        }
++                    }
++                    true
++                }
++            }
++        }
++        toast("Drag to orbit · Tap a view to maximize")
++    }
++    private fun export31(kind:Int){
++        if(exporting31)return
++        val s=ed.scene
++        val original=s.frame
++        val f=s.output6.format
++        val keys=if(kind==2)s.selected().flatMap{it.keyFrames()} else null
++        val frames=try{if(kind==0)listOf(original) else View31Math.frames(s.frameStart,s.frameEnd,f.step,keys)}
++            catch(e:IllegalArgumentException){toast("Check frame range");return}
++        if(ed.playing)ed.pause()
++        exporting31=true
++        val bar=Button(this)
++        var stop=false
++        bar.setOnClickListener{stop=true}
++        work.addView(bar,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
++        val folder="Viewport_"+System.currentTimeMillis()
++        fun finish(msg:String){
++            exporting31=false;work.removeView(bar)
++            if(ed.scene===s && s.frame!=original)ed.setFrame(original)
++            glView.requestRender();toast(msg)
++        }
++        fun next(i:Int){
++            if(stop||ed.scene!==s||isDestroyed){finish("Capture cancelled");return}
++            val frame=frames[i]
++            bar.text="Stop · "+(i+1)+" / "+frames.size
++            if(s.frame!=frame)ed.setFrame(frame)
++            glView.queueEvent{
++                val capture=runCatching{renderer.snapshot31(ed.cam)}
++                glView.requestRender()
++                Thread{
++                    val file=runCatching{
++                        val raw=capture.getOrThrow()
++                        val a=f.area(raw.width,raw.height)
++                        val bm=android.graphics.Bitmap.createBitmap(raw,a.x,a.y,a.w,a.h)
++                        try{renderCtl.savePng(bm,"View_"+frame+".png",folder)}
++                        finally{if(bm!==raw)bm.recycle();raw.recycle()}
++                    }
++                    handler.post{
++                        if(file.isFailure)finish(file.exceptionOrNull()?.message?:"Capture failed")
++                        else if(i+1>=frames.size)finish("Saved "+frames.size+" PNG · "+file.getOrThrow())
++                        else next(i+1)
++                    }
++                }.start()
++            }
++        }
++        next(0)
++    }
++
++    private fun viewMenu():List<MI> = view31()+listOf(
+         MI("Mouse Navigation",sub={mouseNavigationMenu()}),
+         MI("Frame All", "Home") { ed.frameSelected(true) }, MI("Frame Selected", "Numpad .") { ed.frameSelected(false) },
+-        MI("Local View", "Numpad /", checked = ed.localViewIds != null) { toggleLocalView() },
++
+         MI("Sidebar", "N", checked = sidebar.visibility == View.VISIBLE) { showSidebar(sidebar.visibility != View.VISIBLE) },
+         MI.SEP,
+         MI("Camera", "Numpad 0", checked = ed.cam.sceneCamera != null) { overlay.toggleCameraView() },
+         MI("Perspective / Orthographic", "Numpad 5") { ed.cam.exitCamera(); ed.cam.ortho = !ed.cam.ortho; ed.changed("view") },
+-        MI("Viewpoint", sub = { listOf("Front" to "1", "Back" to "Ctrl 1", "Right" to "3", "Left" to "Ctrl 3", "Top" to "7", "Bottom" to "Ctrl 7").map { (n, k) -> MI(n, "Numpad $k") { ed.cam.setView(n); ed.changed("view") } } }),
++        MI("Viewpoint", sub = { listOf(MI("Camera","Numpad 0"){overlay.toggleCameraView()})+listOf("Front" to "1", "Back" to "Ctrl 1", "Right" to "3", "Left" to "Ctrl 3", "Top" to "7", "Bottom" to "Ctrl 7").map { (n, k) -> MI(n, "Numpad $k") { ed.cam.setView(n); ed.changed("view") } } }),
+         MI("Align Active Camera to View", enabled = ed.scene.active?.type == ObjectType.CAMERA) { alignCameraToView() },
+         MI("Set Active Object as Camera", "Ctrl Numpad 0", enabled = ed.scene.active?.type == ObjectType.CAMERA) { setActiveCamera() },
+         MI.SEP,
+@@ -3496,7 +3834,7 @@
+     }
+     private fun refreshRedo(){
+         val key=ed.adjust ?: em.lastOp?.takeIf{em.active && em.lastValid()}
+-        if(key==null){redoShownFor=null;redoPanel.visibility=View.GONE;redoPopup?.dismiss();return}
++        if(!hud31 || key==null){redoShownFor=null;redoPanel.visibility=View.GONE;redoPopup?.dismiss();return}
+         redoPanel.visibility=View.VISIBLE
+         if(redoShownFor===key && redoShownExpanded==redoExpanded)return
+         if(redoShownFor!==key)redoPopup?.dismiss()
+diff -urN new/app/src/main/java/com/bms/studio/RenderController.kt phase31/app/src/main/java/com/bms/studio/RenderController.kt
+--- new/app/src/main/java/com/bms/studio/RenderController.kt	2026-12-29 17:00:55.517192722 +0000
++++ phase31/app/src/main/java/com/bms/studio/RenderController.kt	2026-12-29 17:27:59.754048301 +0000
+@@ -222,7 +222,7 @@
+     }
+ 
+     /** Android 10+: MediaStore Pictures/BlenderMobileStudio (no permission needed); older: app pictures folder. */
+-    private fun savePng(bm: Bitmap, file: String, sub: String?): String {
++    internal fun savePng(bm: Bitmap, file: String, sub: String?): String {
+         val rel = "Pictures/BlenderMobileStudio" + (sub?.let { "/$it" } ?: "")
+         if (Build.VERSION.SDK_INT >= 29) {
+             val cv = android.content.ContentValues().apply {
+diff -urN new/app/src/main/java/com/bms/studio/core/View31Math.kt phase31/app/src/main/java/com/bms/studio/core/View31Math.kt
+--- new/app/src/main/java/com/bms/studio/core/View31Math.kt	1970-01-01 00:00:00.000000000 +0000
++++ phase31/app/src/main/java/com/bms/studio/core/View31Math.kt	2026-12-29 17:27:59.715800984 +0000
+@@ -0,0 +1,25 @@
++package com.bms.studio.core
++import kotlin.math.*
++
++internal object View31Math {
++    fun box(x:Float,y:Float,u:Float,v:Float,w:Int,h:Int):FloatArray? {
++        if(w<=0||h<=0)return null
++        val b=floatArrayOf(min(x,u)/w,min(y,v)/h,max(x,u)/w,max(y,v)/h)
++        for(i in b.indices)b[i]=b[i].coerceIn(0f,1f)
++        return b.takeIf{(it[2]-it[0])*w>=3 && (it[3]-it[1])*h>=3}
++    }
++    fun frames(start:Int,end:Int,step:Int,keys:List<Float>?):List<Int>{
++        require(step>0 && end>=start && (end.toLong()-start)/step<100000){"Check animation range"}
++        if(keys==null)return (start..end step step).toList()
++        return (keys.filter{it.isFinite()}.map{it.roundToInt()}.filter{it in start..end}+start).distinct().sorted()
++    }
++    fun angles(back:Vec3,up:Vec3):Vec3 {
++        val b=back.normalized()
++        val yaw=atan2(b.y,b.x)
++        val pitch=asin(b.z.coerceIn(-1f,1f))
++        val r=Vec3(-sin(yaw),cos(yaw),0f)
++        val u=b.cross(r)
++        val deg=180f/PI.toFloat()
++        return Vec3(yaw*deg,pitch*deg,atan2(-up.dot(r),up.dot(u))*deg)
++    }
++}
+diff -urN new/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt phase31/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt
+--- new/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 16:58:24.840311666 +0000
++++ phase31/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 17:27:59.755672013 +0000
+@@ -649,9 +649,40 @@
+ 
+     @Volatile var completedFrames=0L
+     @Volatile var previewLod=false
++    @Volatile internal var clip31:FloatArray?=null
++    private fun mask31(w:Int,h:Int){
++        val b=clip31?:return
++        val l=(w*b[0]).toInt();val r=(w*b[2]).toInt()
++        val top=(h*b[1]).toInt();val bottom=(h*b[3]).toInt()
++        glEnable(GL_SCISSOR_TEST)
++        glClearColor(.055f,.055f,.055f,1f)
++        fun strip(x:Int,y:Int,dx:Int,dy:Int){glScissor(x,y,dx,dy);glClear(GL_COLOR_BUFFER_BIT)}
++        strip(0,0,l,h);strip(r,0,w-r,h);strip(0,0,w,h-bottom);strip(0,h-top,w,top)
++        glDisable(GL_SCISSOR_TEST)
++    }
++    internal fun snapshot31(c:ViewCamera,limit:Int=0):android.graphics.Bitmap {
++        val w=viewW;val h=viewH
++        require(w>1 && h>1){"Viewport unavailable"}
++        synchronized(ed){
++            targetFbo=0
++            glBindFramebuffer(GL_FRAMEBUFFER,0)
++            glViewport(0,0,w,h)
++            drawScene(c,ed.shading,false,w,h,false,false)
++            mask31(w,h)
++        }
++        val scale=if(limit>0)max(1,(max(w,h)+limit-1)/limit) else 1
++        val width=w/scale;val height=h/scale
++        val buf=ByteBuffer.allocateDirect(w*h*4).order(ByteOrder.nativeOrder())
++        glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,buf)
++        val data=IntArray(width*height){i->
++            val j=((h-1-i/width*scale)*w+i%width*scale)*4
++            -0x1000000 or ((buf.get(j).toInt() and 255) shl 16) or ((buf.get(j+1).toInt() and 255) shl 8) or (buf.get(j+2).toInt() and 255)
++        }
++        return android.graphics.Bitmap.createBitmap(data,width,height,android.graphics.Bitmap.Config.ARGB_8888)
++    }
+     override fun onDrawFrame(gl: GL10?) {
+         val t0 = System.nanoTime()
+-        try { synchronized(ed) { targetFbo = 0; drawScene(ed.cam, ed.shading, ed.showOverlays, viewW, viewH, false, false) } }
++        try { synchronized(ed) { targetFbo = 0; drawScene(ed.cam, ed.shading, ed.showOverlays, viewW, viewH, false, false); mask31(viewW,viewH) } }
+         catch (e: ConcurrentModificationException) { retry?.invoke() } catch (e: IndexOutOfBoundsException) { retry?.invoke() }
+         val elapsed=System.nanoTime()-t0
+         lastFrameMs=elapsed/1e6f
+diff -urN new/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt phase31/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt
+--- new/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt	2026-12-29 16:58:24.840355052 +0000
++++ phase31/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt	2026-12-29 17:27:59.753062665 +0000
+@@ -6,6 +6,9 @@
+ 
+ /** Viewport navigation camera (Z-up, Blender conventions). */
+ class ViewCamera {
++    var roll31=0f
++    var zoom31=1f
++    var lock31:(()->Vec3?)?=null
+     var target = Vec3(0f, 0f, 0f)
+     var distance = 10f
+     var yaw = -45f
+@@ -39,16 +42,23 @@
+             Matrix.setLookAtM(view, 0, eye.x, eye.y, eye.z, t.x, t.y, t.z, up.x, up.y, up.z)
+             val frame=cd.optics.projection(cd,renderAspect.takeIf{it>0f}?:aspect,aspect)
+             val near=cd.clipStart.coerceAtLeast(.0001f);val far=max(near+.001f,cd.clipEnd)
+-            val l=frame.x-frame.w;val r=frame.x+frame.w;val b=frame.y-frame.h;val t0=frame.y+frame.h
++            val l=frame.x-frame.w/zoom31;val r=frame.x+frame.w/zoom31;val b=frame.y-frame.h/zoom31;val t0=frame.y+frame.h/zoom31
+             if(cd.ortho)Matrix.orthoM(proj,0,l,r,b,t0,near,far)
+             else Matrix.frustumM(proj,0,l*near,r*near,b*near,t0*near,near,far)
+         } else {
++            lock31?.invoke()?.let{target=it}
+             val d = eyeDir()
+             eye = target + d * distance
+             forward = (-d).normalized()
+             val y = Math.toRadians(yaw.toDouble())
+             right = Vec3((-sin(y)).toFloat(), cos(y).toFloat(), 0f)
+             up = right.cross(forward).normalized()
++            if(roll31!=0f){
++                val angle=roll31*PI.toFloat()/180f
++                val r=right*cos(angle)+up*sin(angle)
++                up=up*cos(angle)-right*sin(angle)
++                right=r
++            }
+             Matrix.setLookAtM(view, 0, eye.x, eye.y, eye.z, target.x, target.y, target.z, up.x, up.y, up.z)
+             if (ortho) {
+                 val hh = distance * tan(Math.toRadians(fovY / 2.0)).toFloat(); val hw = hh * aspect
+@@ -90,7 +100,7 @@
+     fun exitCamera() {
+         val sc = sceneCamera ?: return
+         // keep the current eye when leaving camera view
+-        sceneCamera = null; sceneCamWorld = null
++        sceneCamera = null; sceneCamWorld = null;zoom31=1f;roll31=View31Math.angles(-forward,up).z
+         target = eye + forward * distance
+         yaw = Math.toDegrees(atan2(-forward.y.toDouble(), -forward.x.toDouble())).toFloat()
+         pitch = Math.toDegrees(asin((-forward.z).toDouble().coerceIn(-1.0, 1.0))).toFloat()
+@@ -100,6 +110,7 @@
+ 
+     fun setView(name: String) {
+         exitCamera()
++        roll31=0f
+         when (name) {
+             "Front" -> { yaw = -90f; pitch = 0f }; "Back" -> { yaw = 90f; pitch = 0f }
+             "Right" -> { yaw = 0f; pitch = 0f }; "Left" -> { yaw = 180f; pitch = 0f }
+diff -urN new/app/src/test/java/com/bms/studio/core/View31Test.kt phase31/app/src/test/java/com/bms/studio/core/View31Test.kt
+--- new/app/src/test/java/com/bms/studio/core/View31Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ phase31/app/src/test/java/com/bms/studio/core/View31Test.kt	2026-12-29 17:30:25.188561374 +0000
+@@ -0,0 +1,22 @@
++package com.bms.studio.core
++import org.junit.Test
++import org.junit.Assert.*
++class View31Test {
++    @Test fun bounds(){
++        assertArrayEquals(floatArrayOf(0f,.25f,.8f,1f),View31Math.box(80f,220f,-5f,50f,100,200)!!,.0001f)
++        assertNull(View31Math.box(0f,0f,1f,1f,10,10))
++        assertNull(View31Math.box(0f,0f,4f,5f,0,0))
++    }
++    @Test fun keys(){
++        assertEquals(listOf(2,5,8),View31Math.frames(2,9,3,null))
++        assertEquals(listOf(1,3,6),View31Math.frames(1,8,1,listOf(6f,3f,6f,10f,-1f)))
++        assertTrue(runCatching{View31Math.frames(1,2,0,null)}.isFailure)
++    }
++    @Test fun axes(){
++        val front=View31Math.angles(-Vec3.Y,Vec3.Z)
++        assertEquals(-90f,front.x,.001f)
++        assertEquals(0f,front.z,.001f)
++        assertEquals(90f,View31Math.angles(Vec3.Z,Vec3.Y).y,.001f)
++        assertEquals(-90f,View31Math.angles(Vec3.X,Vec3.Y).z,.001f)
++    }
++}
+diff -urN new/docs/Properties-Phase31.md phase31/docs/Properties-Phase31.md
+--- new/docs/Properties-Phase31.md	1970-01-01 00:00:00.000000000 +0000
++++ phase31/docs/Properties-Phase31.md	2026-12-29 17:30:25.191445710 +0000
+@@ -0,0 +1,4 @@
++# Phase 31 · View · 1.87.47
++View → Navigation includes orbit, pan, roll, zoom, dolly and touch navigation. Drag to look, hold a direction, tap Done. View → Align View uses object axes or the edit selection basis. Camera framing uses a bounding sphere. Unlock before panning.
++View Regions accepts drag rectangles. Clipping masks the screen, without a world clipping volume or selection filtering. Render Region updates output settings. The viewport PNG exporter uses the displayed GL resolution and normalized crop. Animation uses scene step. Keyframes saves the start and selected object keys. Captures omit Android overlays. Files go to Pictures/BlenderMobileStudio on Android 10+.
++Area previews share a scene. Drag to orbit a tile and tap to maximize. Tiles refresh on interaction. Independent editor windows, continuous quad editing, gravity and collision, and Blender geometry viewer overlays are unavailable. Viewer Node shows the latest compositor viewer bitmap. Asset Shelf opens the brush shelf.
+diff -urN new/tools/check_view31.py phase31/tools/check_view31.py
+--- new/tools/check_view31.py	1970-01-01 00:00:00.000000000 +0000
++++ phase31/tools/check_view31.py	2026-12-29 17:30:25.189989155 +0000
+@@ -0,0 +1,7 @@
++import bpy
++assert bpy.app.version[:2]==(4,3)
++for name in ('view_orbit view_pan view_roll view_axis view_all view_selected view_camera view_center_camera view_center_cursor view_lock_to_active view_lock_clear localview localview_remove_from camera_to_view camera_to_view_selected zoom zoom_border zoom_camera_1_to_1 dolly fly walk clip_border render_border clear_render_border').split():
++    assert getattr(bpy.ops.view3d,name).get_rna_type().identifier
++assert 'render_keyed_only' in bpy.ops.render.opengl.get_rna_type().properties.keys()
++assert bpy.ops.screen.region_quadview.get_rna_type().identifier
++print('Blender 4.3 View operator inventory verified')
