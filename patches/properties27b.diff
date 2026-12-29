@@ -24,8 +24,8 @@ diff -urN before27b/app/build.gradle.kts current/app/build.gradle.kts
      }
 diff -urN before27b/app/src/main/assets/particles27.py current/app/src/main/assets/particles27.py
 --- before27b/app/src/main/assets/particles27.py	1970-01-01 00:00:00.000000000 +0000
-+++ current/app/src/main/assets/particles27.py	2026-12-29 12:07:55.559347052 +0000
-@@ -0,0 +1,86 @@
++++ current/app/src/main/assets/particles27.py	2026-12-29 12:24:45.256159581 +0000
+@@ -0,0 +1,90 @@
 +# Blender 4.3 Text Editor > Run Script. Adds one scene and one base emitter.
 +import bpy,base64,json
 +from mathutils import Matrix
@@ -89,8 +89,12 @@ diff -urN before27b/app/src/main/assets/particles27.py current/app/src/main/asse
 +        cloth.air_damping=p['air27']
 +        col=system.cloth.collision_settings
 +        col.use_collision=p['collide']>.5
-+        col.use_self_collision=p['self27']>.5
-+        col.self_distance_min=p['selfDist27']
++        # Blender 4.3's hair mesh is edges only. Use hair volume settings for repulsion.
++        col.use_self_collision=False
++        col.distance_min=p['distance27']
++        if p['self27']>.5:
++            cloth.density_strength=p['selfForce27']
++            cloth.voxel_cell_size=max(.1,p['selfDist27'])
 +else:
 +    settings.physics_type=['NEWTON','BOIDS','FLUID'][int(p['model27'])]
 +    settings.frame_start=p['start']
@@ -749,8 +753,8 @@ diff -urN before27b/app/src/test/java/com/bms/studio/core/ParticleExtra27Test.kt
 +}
 diff -urN before27b/docs/Properties-Phase27.md current/docs/Properties-Phase27.md
 --- before27b/docs/Properties-Phase27.md	2026-12-29 11:30:57.465624909 +0000
-+++ current/docs/Properties-Phase27.md	2026-12-29 12:08:43.915460172 +0000
-@@ -1,5 +1,8 @@
++++ current/docs/Properties-Phase27.md	2026-12-29 12:24:45.257576315 +0000
+@@ -1,5 +1,9 @@
 -# Particle System and Hair Dynamics • 1.87.38
 +# Particle System and Hair Dynamics • 1.87.39
  Select a mesh, open Particles and add a system. The default remains Emitter. Faces or vertices can supply roots. Density weights select source faces or vertices. Emitter supports lifetime variation, random scale and orientation, angular velocity around local Z, world velocity, Brownian acceleration, drag and collision kill.
@@ -761,10 +765,13 @@ diff -urN before27b/docs/Properties-Phase27.md current/docs/Properties-Phase27.m
 +Hair → Particle Edit changes numbered guides or all guides using local-axis comb, cut, grow, straighten and reset. The seed determines guide numbering. Interpolated children blend neighbouring guides. Hair Dynamics adds self-repulsion between guide points, pin goals, bend damping and solver iterations. This mobile model does not perform continuous edge collision or full Blender cloth solving. There is no freehand viewport brush.
 +After playing or baking, Save Disk Cache writes available frames to a compressed .bmspc file. Reload on the same system using Load Disk Cache. Cache data is separate from the project. The file limit is 16 MiB and decoded positions are bounded. Outside saved frames the live simulation runs. Clear the cache after changing animation, forces or colliders.
 +Export System writes a Python script for Blender 4.3. Run in the desktop Text Editor to create a new scene with the active base emitter, weights and compatible native system settings. Play the timeline to use Blender's own solver. This does not transfer guide edits, custom forces, colliders, modifiers, animation or cached frames. Some parameters use different scales and numerical results will differ.
++On desktop, guide self-repulsion maps to Blender hair volume density strength. The cloth surface self-collision switch stays off for edge-only hair.
 diff -urN before27b/tools/verify_particle27.py current/tools/verify_particle27.py
 --- before27b/tools/verify_particle27.py	1970-01-01 00:00:00.000000000 +0000
-+++ current/tools/verify_particle27.py	2026-12-29 12:08:43.909823986 +0000
-@@ -0,0 +1,16 @@
++++ current/tools/verify_particle27.py	2026-12-29 12:24:45.257399023 +0000
+@@ -0,0 +1,20 @@
++import faulthandler
++faulthandler.enable()
 +import bpy,runpy
 +assert bpy.app.version[:2]==(4,3)
 +for i in range(4):
@@ -777,7 +784,9 @@ diff -urN before27b/tools/verify_particle27.py current/tools/verify_particle27.p
 +    else:
 +        assert p.type=='HAIR' and p.child_type=='INTERPOLATED'
 +        assert r['system'].use_hair_dynamics
-+        assert r['system'].cloth.collision_settings.use_self_collision
++        assert not r['system'].cloth.collision_settings.use_self_collision
++        assert abs(r['system'].cloth.settings.density_strength-.7)<.001
++    print('Simulating',i,flush=True)
 +    r['s'].frame_set(2)
 +    bpy.context.view_layer.update()
 +print('Blender 4.3 Newton, Boids, Fluid and Hair Dynamics export: OK')
