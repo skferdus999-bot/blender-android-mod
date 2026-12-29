@@ -1,0 +1,475 @@
+diff -urN before29/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before29/.github/workflows/viewport.yml	2026-12-29 14:31:06.802117841 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 15:25:35.123514910 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase28-1.87.43
++          name: BMS-Properties-Phase29-1.87.44
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before29/app/build.gradle.kts current/app/build.gradle.kts
+--- before29/app/build.gradle.kts	2026-12-29 14:31:06.796192146 +0000
++++ current/app/build.gradle.kts	2026-12-29 15:25:35.119303983 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 200
+-        versionName = "1.87.43-properties-phase28"
++        versionCode = 201
++        versionName = "1.87.44-properties-phase29"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before29/app/src/main/assets/physics28.py current/app/src/main/assets/physics28.py
+--- before29/app/src/main/assets/physics28.py	2026-12-29 14:30:24.300392585 +0000
++++ current/app/src/main/assets/physics28.py	2026-12-29 15:25:03.844494249 +0000
+@@ -92,6 +92,31 @@
+     canvas=None
+     for d in rec["mods"]:
+         kind=d["type"]
++        if kind=="FLUID":
++            mod=o.modifiers.new(d["name"],"FLUID")
++            mod.fluid_type=["DOMAIN","FLOW","EFFECTOR"][int(d["role"])]
++            bpy.context.view_layer.update()
++            if mod.fluid_type=="DOMAIN":
++                domain=mod.domain_settings
++                domain.domain_type="GAS" if d["kind"] else "LIQUID"
++                domain.resolution_max=int(d["resolution"])
++                domain.cache_type="MODULAR"
++                domain.cache_frame_start=int(d["start"])
++                domain.cache_frame_end=int(d["start"]+d["duration"]-1)
++                domain.time_scale=d["speed"]
++                if d["kind"]:
++                    domain.burning_rate=d["burn29"]
++                    domain.use_dissolve_smoke=d["dissolve29"]>0
++                    domain.dissolve_speed=max(1,int(d["dissolve29"]))
++                else:
++                    domain.use_mesh=True
++            elif mod.fluid_type=="FLOW":
++                flow=mod.flow_settings
++                flow.flow_type=["LIQUID","SMOKE","FIRE","BOTH"][int(d["flow29"])]
++                flow.flow_behavior=["GEOMETRY","INFLOW","OUTFLOW"][int(d["behavior29"])]
++            else:
++                mod.effector_settings.surface_distance=d["thickness"]
++            continue
+         if kind=="DYNAMIC_PAINT":
+             brush=objects.get(d["ref"])
+             if brush is None or brush==o:
+diff -urN before29/app/src/main/java/com/bms/studio/core/Fluid29.kt current/app/src/main/java/com/bms/studio/core/Fluid29.kt
+--- before29/app/src/main/java/com/bms/studio/core/Fluid29.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Fluid29.kt	2026-12-29 15:25:03.815164279 +0000
+@@ -0,0 +1,71 @@
++package com.bms.studio.core
++import java.io.*
++import java.util.zip.*
++import kotlin.math.*
++import org.json.JSONObject
++import com.bms.studio.core.py.B64
++
++internal object Fluid29{
++    fun pack(g:Volume12.Grid):ByteArray{
++        val out=ByteArrayOutputStream()
++        DataOutputStream(DeflaterOutputStream(out)).use{w->
++            w.writeInt(g.nx);w.writeFloat(g.h)
++            for(i in 0..2)w.writeFloat(g.origin[i])
++            g.density.forEach{w.writeFloat(it)}
++        }
++        return out.toByteArray()
++    }
++    fun unpack(bytes:ByteArray):Volume12.Grid=DataInputStream(InflaterInputStream(bytes.inputStream())).use{r->
++        val n=r.readInt();require(n in 8..40)
++        val h=r.readFloat();val p=Vec3(r.readFloat(),r.readFloat(),r.readFloat())
++        require(h>0 && h.isFinite() && p.toArray().all{it.isFinite()})
++        val d=FloatArray((n+1)*(n+1)*(n+1)){r.readFloat()}
++        require(d.all{it.isFinite()})
++        Volume12.Grid(p,h,n,n,n,d)
++    }
++    fun json(frames:Map<Int,ByteArray>)=JSONObject().also{j->frames.forEach{(f,b)->j.put(f.toString(),B64.encode(b,false).toString(Charsets.US_ASCII))}}
++    fun read(j:JSONObject):Map<Int,ByteArray> = j.keys().asSequence().associate{it.toInt() to B64.decode(j.getString(it).toByteArray(Charsets.US_ASCII),false)}
++    fun bake(s:Scene,id:Long,index:Int):Map<Int,ByteArray> = GeoContext.isolated28(s){
++        val o=requireNotNull(s.byId(id));val d=o.modifiers[index]
++        val m=requireNotNull(o.mesh)
++        val start=d["start"].toInt()
++        val result=linkedMapOf<Int,ByteArray>()
++        var size=0
++        GeoContext.with(id){
++            repeat(d["duration"].toInt().coerceIn(1,250)){i->
++                if(Thread.interrupted())throw InterruptedException()
++                s.frame=start+i;s.evaluateAnimation()
++                val bytes=pack(Simulation15.grid29(m,d))
++                size+=bytes.size
++                require(size<=24000000){"Reduce cache range or resolution"}
++                result[s.frame]=bytes
++            }
++        }
++        result
++    }
++    fun zip(frames:Map<Int,ByteArray>):ByteArray{
++        val out=ByteArrayOutputStream()
++        ZipOutputStream(out).use{z->for((f,b) in frames.toSortedMap()){
++            if(Thread.interrupted())throw InterruptedException()
++            z.putNextEntry(ZipEntry("density_"+f.toString().padStart(5,'0')+".vdb"))
++            z.write(Vdb43.write(unpack(b)));z.closeEntry()
++            require(out.size()<48000000){"Reduce frame range"}
++        }}
++        return out.toByteArray()
++    }
++    fun surface(g:Volume12.Grid,d:Modifier):Mesh{
++        val m=Vdb43.mesh(g,d["threshold"],0f)
++        m.smooth=true
++        if(d["kind"]>.5f){
++            m.volume12=g
++            if(d["fire29"]>.5f){
++                val heat=d["heat29"]
++                m.vcol=FloatArray(m.verts.size*3){i->
++                    val h=((m.verts[i/3].z-g.origin.z)/(g.h*g.nz)).coerceIn(0f,1f)
++                    when(i%3){0->1f;1->((1-h)*heat*.45f).coerceIn(.05f,1f);else->max(0f,.3f-h)}
++                }
++            }
++        }
++        return m
++    }
++}
+diff -urN before29/app/src/main/java/com/bms/studio/core/Modifiers.kt current/app/src/main/java/com/bms/studio/core/Modifiers.kt
+--- before29/app/src/main/java/com/bms/studio/core/Modifiers.kt	2026-12-29 13:47:38.815601787 +0000
++++ current/app/src/main/java/com/bms/studio/core/Modifiers.kt	2026-12-29 15:24:20.742991340 +0000
+@@ -178,6 +178,12 @@
+     PARTICLE_INSTANCE("Particle Instance","particles",true,"Instance this mesh on an emitter",listOf(PSpec("system","Particle System",1f,1f,1f,999f,true),unit("amount","Amount",1f),unit("offset","Offset",0f),PSpec("size","Scale",1f,.05f,.001f),PSpec("particleSize","Use Particle Size",1f,toggle=true),choice5("axis","Axis","X","Y","Z"),PSpec("rotation","Rotation",0f,5f))),
+     FLUID("Fluid","wave",true,"BMS particle and density solver. Limit resolution for mobile playback.",listOf(
+         choice5("role","Type","Domain","Flow","Effector"),choice5("kind","Domain Type","Liquid","Gas"),
++        choice5("behavior29","Flow Behavior","Geometry","Inflow","Outflow"),
++        choice5("flow29","Flow Type","Liquid","Smoke","Fire","Fire + Smoke"),
++        choice5("fire29","Gas","Smoke","Fire","Fire + Smoke"),
++        PSpec("heat29","Temperature",1f,.1f,0f,5f),PSpec("burn29","Burn Rate",.75f,.05f,.01f,5f),
++        PSpec("fuel29","Fuel",1f,.1f,.01f,5f),PSpec("dissolve29","Dissolve Frames (0 off)",0f,1f,0f,250f,true),
++        PSpec("density29","Density",1f,.05f,.01f,5f),
+         PSpec("resolution","Resolution",24f,1f,8f,40f,true),PSpec("samples","Flow Samples",5f,1f,2f,8f,true),
+         PSpec("start","Start",1f,1f,-10000f,10000f,true),PSpec("duration","Frames",120f,1f,1f,250f,true),
+         PSpec("speed","Time Scale",1f,.1f,.01f,4f),unit("viscosity","Viscosity",.1f),PSpec("turbulence","Turbulence",2f,.1f,0f,30f),
+@@ -187,6 +193,7 @@
+ }
+ 
+ class Modifier(var type: ModType, var name: String = type.label) {
++    var fluid29:Map<Int,ByteArray> = emptyMap()
+     var paint28:Map<Int,FloatArray> = emptyMap()
+     var render=true
+     var cage=false
+@@ -211,7 +218,7 @@
+     operator fun get(k: String): Float = p[k] ?: type.specs.firstOrNull { it.key == k }?.def ?: 0f
+     fun signature(selfId: Long = 0L): String = Simulation15.signature(this,selfId)+"cache"+System.identityHashCode(cache14)+"tex$texture13."+ImageLib.get(texture13)?.version+System.identityHashCode(binding).toString()+(drawing?.let{"draw"+it.version+"@"+(GeoContext.scene()?.frame?:1)}?:"")+System.identityHashCode(vdbData).toString()+Generate12.dependencies(this,selfId) + (if (type == ModType.ARMATURE) armDep(selfId) else "") + (if (type == ModType.BOOLEAN || type==ModType.VOLUME_TO_MESH || type==ModType.MESH_TO_VOLUME) boolDep(selfId) else "") + (if (type==ModType.DYNAMIC_PAINT || type in Cache14.types || type in Stroke14.types || type == ModType.STROKE_NOISE || type == ModType.GP_BUILD || type == ModType.WAVE || type == ModType.BUILD || type==ModType.SOFT_BODY || type==ModType.MESH_DEFORM || type==ModType.SURFACE_DEFORM || type==ModType.EXPLODE || type==ModType.OCEAN) "f" + (GeoContext.scene()?.frame ?: 1) else "") + (if (type == ModType.SHRINKWRAP || type in Stack5.targets) boolDep(selfId) else "") + (if (type == ModType.CLOTH || type == ModType.PARTICLES) Physics.depKey(GeoContext.scene(), selfId) + "r$ref" else "") + type.name + render + cage + show + showEdit + p.entries.joinToString(",") { it.key + "=" + it.value } +
+         (tree?.let { "T" + System.identityHashCode(it) + "v" + it.version + GeoNodes.depKey(it) } ?: "")
+-    fun copy(): Modifier = Modifier(type, name).also { it.paint28=paint28;it.render=render;it.cage=cage;it.show = show; it.showEdit = showEdit; it.expanded = expanded; it.p.putAll(p); it.tree = tree?.copy(); it.ref = ref; it.offsetRef = offsetRef;it.cache14=cache14;it.projectors14=projectors14.clone();it.texture13=texture13;it.binding=binding;it.drawing=drawing?.copy();it.vdbData=vdbData;it.startCap=startCap;it.endCap=endCap }
++    fun copy(): Modifier = Modifier(type, name).also { it.fluid29=fluid29;it.paint28=paint28;it.render=render;it.cage=cage;it.show = show; it.showEdit = showEdit; it.expanded = expanded; it.p.putAll(p); it.tree = tree?.copy(); it.ref = ref; it.offsetRef = offsetRef;it.cache14=cache14;it.projectors14=projectors14.clone();it.texture13=texture13;it.binding=binding;it.drawing=drawing?.copy();it.vdbData=vdbData;it.startCap=startCap;it.endCap=endCap }
+     private fun boolDep(selfId: Long): String {
+         val s = GeoContext.scene() ?: return "b$ref"
+         if(type==ModType.BOOLEAN && this["operand"]>.5f){
+diff -urN before29/app/src/main/java/com/bms/studio/core/PhysicsExport28.kt current/app/src/main/java/com/bms/studio/core/PhysicsExport28.kt
+--- before29/app/src/main/java/com/bms/studio/core/PhysicsExport28.kt	2026-12-29 14:29:10.941956007 +0000
++++ current/app/src/main/java/com/bms/studio/core/PhysicsExport28.kt	2026-12-29 15:25:03.815696257 +0000
+@@ -16,7 +16,7 @@
+         for(o in s.objects){
+             val base=o.mesh
+             if(base==null && o.rbConstraint==null)continue
+-            val isBrush=o.id in brushes && o.modifiers.none{it.type in listOf(ModType.CLOTH,ModType.SOFT_BODY,ModType.DYNAMIC_PAINT)}
++            val isBrush=o.id in brushes && o.modifiers.none{it.type in listOf(ModType.CLOTH,ModType.SOFT_BODY,ModType.DYNAMIC_PAINT,ModType.FLUID)}
+             val m=if(isBrush)o.evaluated() else base
+             val obj=JSONObject().put("id",o.id).put("name",o.name).put("matrix",floats(s.worldMatrix(o)))
+             objs.put(obj)
+@@ -35,7 +35,7 @@
+             o.rbConstraint?.let{obj.put("constraint",PhysicsIO.rbcToJson(it))}
+             o.collision?.let{obj.put("collision",floats(floatArrayOf(it.thickness,it.clothDamp28,it.friction,it.bounce)))}
+             val mods=JSONArray();obj.put("mods",mods)
+-            for(d in o.modifiers)if(d.show && d.type in listOf(ModType.CLOTH,ModType.SOFT_BODY,ModType.DYNAMIC_PAINT)){
++            for(d in o.modifiers)if(d.show && d.type in listOf(ModType.CLOTH,ModType.SOFT_BODY,ModType.DYNAMIC_PAINT,ModType.FLUID)){
+                 val params=JSONObject().put("type",d.type.name).put("name",d.name).put("ref",d.ref)
+                 d.p.forEach{(k,v)->params.put(k,v.toDouble())};mods.put(params)
+             }
+diff -urN before29/app/src/main/java/com/bms/studio/core/ProjectIO.kt current/app/src/main/java/com/bms/studio/core/ProjectIO.kt
+--- before29/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 13:47:38.817574641 +0000
++++ current/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 15:24:20.746201220 +0000
+@@ -195,6 +195,7 @@
+             if (o.constraints.isNotEmpty()) j.put("constraints", JSONArray().also { a -> o.constraints.forEach { a.put(conToJson(it)) } })
+             if (o.modifiers.isNotEmpty()) j.put("modifiers", JSONArray().also { a -> o.modifiers.forEach { md -> a.put(JSONObject().put("type", md.type.name).put("name", md.name)
+                 .also{jmod->md.cache14?.let{bytes->jmod.put("cache14",com.bms.studio.core.py.B64.encode(bytes,false).toString(Charsets.US_ASCII))}
++                    if(md.fluid29.isNotEmpty())jmod.put("fluid29",Fluid29.json(md.fluid29))
+                     if(md.paint28.isNotEmpty())jmod.put("paint28",Physics28.json(md.paint28))
+                     if(md.type==ModType.UV_PROJECT)jmod.put("projectors14",JSONArray().also{list->md.projectors14.forEach{list.put(it)}})
+                     if(md.texture13!=0L)jmod.put("texture13",md.texture13);md.binding?.let{jmod.put("bind13",it.json())};md.drawing?.let{jmod.put("drawing43",it.json())};md.vdbData?.let{bytes->jmod.put("densityVdb",com.bms.studio.core.py.B64.encode(bytes,false).toString(Charsets.US_ASCII))}}
+@@ -293,6 +294,7 @@
+                     require(packed.length<=22369624){"Cache too large"}
+                     md.cache14=com.bms.studio.core.py.B64.decode(packed.toByteArray(Charsets.US_ASCII),false)
+                 }
++                mj.optJSONObject("fluid29")?.let{md.fluid29=Fluid29.read(it)}
+                 mj.optJSONArray("paint28")?.let{md.paint28=Physics28.read(it)}
+                 mj.optJSONArray("projectors14")?.let{list->md.projectors14=LongArray(9){list.optLong(it,0L)}}
+                 md.texture13=mj.optLong("texture13",0L)
+diff -urN before29/app/src/main/java/com/bms/studio/core/Simulation15.kt current/app/src/main/java/com/bms/studio/core/Simulation15.kt
+--- before29/app/src/main/java/com/bms/studio/core/Simulation15.kt	2026-12-28 16:53:36.620741451 +0000
++++ current/app/src/main/java/com/bms/studio/core/Simulation15.kt	2026-12-29 15:25:35.125558550 +0000
+@@ -7,7 +7,7 @@
+         if(d.type!=ModType.PARTICLE_INSTANCE && d.type!=ModType.FLUID && d.type!=ModType.STROKE_TINT)return ""
+         val s=GeoContext.scene()?:return d.ref.toString()
+         return buildString{
+-            append(d.ref).append(s.frame).append(s.fps).append(s.gravity)
++            append(System.identityHashCode(d.fluid29)).append(d.ref).append(s.frame).append(s.fps).append(s.gravity)
+             for(o in s.objects)if(o.id==id || o.id==d.ref || d.type==ModType.FLUID && (o.collision!=null || o.modifiers.any{it.type==ModType.COLLISION || it.type==ModType.FLUID})){
+                 append(o.id).append(s.worldMatrix(o).contentToString()).append(o.mesh?.version).append(o.visible)
+                 append(o.collision?.sig())
+@@ -67,6 +67,11 @@
+     // Bounded position-based liquid / buoyant tracer simulation in domain space.
+     fun fluid(m:Mesh,d:Modifier):Mesh{
+         if(d["role"]!=0f)return m
++        val frame=requireNotNull(GeoContext.scene()).frame
++        val grid=d.fluid29[frame]?.let{Fluid29.unpack(it)}?:grid29(m,d)
++        return Fluid29.surface(grid,d)
++    }
++    fun grid29(m:Mesh,d:Modifier):Volume12.Grid{
+         val s=requireNotNull(GeoContext.scene())
+         val o=requireNotNull(s.byId(GeoContext.current()))
+         val world=s.worldMatrix(o)
+@@ -81,21 +86,30 @@
+         val gas=d["kind"]>.5f
+         val frames=(s.frame-d["start"].toInt()).coerceIn(0,d["duration"].toInt().coerceIn(1,250))
+         val dt=d["speed"]/max(1,s.fps)/2
+-        val gravity=M4.transformDir(inv,s.gravity)*if(gas)-.28f else 1f
+-        val flows=s.objects.filter{it!==o && s.isVisible(it) && (if(d.ref!=0L)it.id==d.ref else it.modifiers.any{md->md.show && md.type==ModType.FLUID && md["role"]==1f})}
++        val fire=gas && d["fire29"]>.5f
++        val gravity=M4.transformDir(inv,if(gas)Vec3.Z*(2.75f*d["heat29"]) else if(s.useGravity)s.gravity else Vec3.ZERO)
++        val flows=s.objects.filter{it!==o && s.isVisible(it) && (if(d.ref!=0L)it.id==d.ref else it.modifiers.any{md->md.show && md.type==ModType.FLUID && md["role"]==1f && (md["flow29"]>0f)==gas})}
+         require(d.ref==0L || flows.isNotEmpty()){"Choose a visible flow object"}
+         val seeds=ArrayList<Vec3>()
++        val inflow=hashSetOf<Int>()
++        val drains=arrayListOf<(Vec3)->Boolean>()
+         for(flow in flows){
+             val base=flow.baseMesh()?:continue
+             val xf=M4.mul(inv,s.worldMatrix(flow))
+             val (a,b)=base.bounds()
+             val shift=(a+b)*.5f
+             val half=(b-a)*.5f
++            val behavior=flow.modifiers.firstOrNull{it.type==ModType.FLUID && it["role"]==1f}?.get("behavior29")?:0f
++            if(behavior==2f){
++                val back=M4.invert(xf)
++                drains.add{v->val local=M4.transformPoint(back,v);(0..2).all{local[it] in a[it]..b[it]}}
++                continue
++            }
+             val steps=d["samples"].toInt().coerceIn(2,8)
+             for(i in 0 until steps)for(j in 0 until steps)for(k in 0 until steps){
+                 val p=Vec3(i+.5f,j+.5f,k+.5f)*(2f/steps)-Vec3.ONE
+                 val q=M4.transformPoint(xf,shift+p.mul(half))
+-                if((0..2).all{q[it] in low[it]..high[it]})seeds.add(q)
++                if((0..2).all{q[it] in low[it]..high[it]}){if(behavior==1f)inflow.add(seeds.size);seeds.add(q)}
+                 if(seeds.size>768)error("Reduce flow samples")
+             }
+         }
+@@ -109,6 +123,7 @@
+         require(seeds.isNotEmpty()){"Move the flow inside the domain"}
+         val colliders=Physics.colliders(s,o.id)
+         val p=seeds.toTypedArray()
++        val age=FloatArray(p.size)
+         val velocity=Array(p.size){Vec3(d["vx"],d["vy"],d["vz"])}
+         val radius=h*1.4f
+         val stride=n+4
+@@ -119,6 +134,13 @@
+         val heads=IntArray(stride*stride*stride)
+         val links=IntArray(p.size)
+         repeat(frames*2){step->
++            if(Thread.currentThread().isInterrupted)throw InterruptedException()
++            for(i in p.indices){
++                age[i]+=dt
++                if(i in inflow && (step+i)%40==39){
++                    p[i]=seeds[i];age[i]=0f;velocity[i]=Vec3(d["vx"],d["vy"],d["vz"])
++                }
++            }
+             val last=p.clone()
+             heads.fill(-1)
+             for(i in p.indices){
+@@ -151,17 +173,21 @@
+             }
+         }
+         val field=FloatArray((n+1)*(n+1)*(n+1))
+-        for(v in p){
++        for((idx,v) in p.withIndex()){
++            if(drains.any{it(v)})continue
++            val fade=if(gas && d["dissolve29"]>0f)exp(-age[idx]*s.fps/d["dissolve29"]) else 1f
++            val fuel=if(fire)max(0f,d["fuel29"]-age[idx]*d["burn29"]) else 1f
++            val amount=d["density29"]*fade*(if(fire && d["fire29"]==2f)fuel+.4f else fuel)
+             val q=(v-lo)/h
+             for(k in max(0,q.z.toInt()-2)..min(n,q.z.toInt()+3))
+                 for(j in max(0,q.y.toInt()-2)..min(n,q.y.toInt()+3))
+                     for(i in max(0,q.x.toInt()-2)..min(n,q.x.toInt()+3)){
+                         val u=Vec3(i.toFloat(),j.toFloat(),k.toFloat())-q
+                         val f=max(0f,1-u.dot(u)/4f)
+-                        field[(k*(n+1)+j)*(n+1)+i]+=f*f
++                        field[(k*(n+1)+j)*(n+1)+i]+=f*f*amount
+                     }
+         }
+         val grid=Volume12.Grid(lo,h,n,n,n,field)
+-        return Vdb43.mesh(grid,d["threshold"],0f).also{it.smooth=true;if(gas)it.volume12=grid}
++        return grid
+     }
+ }
+diff -urN before29/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before29/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 14:30:24.331105537 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 15:25:03.844194286 +0000
+@@ -3771,7 +3771,10 @@
+                     }
+                     if(md.type==ModType.FLUID && sp.key!="role"){
+                         val obstacle=sp.key in listOf("shape","bounce","thickness","friction")
+-                        if(md["role"]==1f || (md["role"]==2f)!=obstacle)continue
++                        val flow=sp.key in listOf("behavior29","flow29")
++                        if((md["role"]==1f)!=flow || (md["role"]==2f)!=obstacle)continue
++                        if(md["kind"]==0f && sp.key in listOf("fire29","heat29","burn29","fuel29","dissolve29","turbulence"))continue
++                        if(md["fire29"]==0f && sp.key in listOf("burn29","fuel29"))continue
+                     }
+                     if(sp.key.startsWith("fall") && sp.key.last().isDigit() && md[if(md.type==ModType.WARP)"fall" else "falloff"]!=8f)continue
+                     if(md.type==ModType.LATTICE && sp.key!="grid" && sp.key!="group" && sp.key!="inverseGroup"){
+@@ -5022,6 +5025,70 @@
+             button(p,"Remove Surface"){ed.removeModifier(o,o.modifiers.indexOf(md));builtKey="";refresh()}
+         }
+     }
++    private var baking29:Thread?=null
++    private fun fluidPanel29(o:SceneObject){
++        section("Fluid · Liquid, Smoke and Fire"){p->
++            val scene=ed.scene
++            val d=o.modifiers.firstOrNull{it.type==ModType.FLUID}
++            fun update(){o.invalidateEval();builtKey="";ed.dirty=true;ed.changed("scene");refresh()}
++            if(d==null){
++                button(p,"Add Fluid"){
++                    val options=listOf("Liquid Domain","Smoke Domain","Fire + Smoke Domain","Liquid Flow","Smoke Flow","Fire Flow","Fire + Smoke Flow","Effector")
++                    Dialogs.choice(context,"Fluid",options){i->
++                        ed.pushUndo("Add Fluid")
++                        val next=Modifier(ModType.FLUID)
++                        next.p["role"]=if(i==7)2f else if(i>=3)1f else 0f
++                        next.p["kind"]=if(i==1 || i==2)1f else 0f
++                        next.p["fire29"]=if(i==2)2f else 0f
++                        next.p["flow29"]=(i-3).coerceIn(0,3).toFloat()
++                        next.p["start"]=scene.frameStart.toFloat()
++                        next.p["duration"]=(scene.frameEnd-scene.frameStart+1).coerceIn(1,250).toFloat()
++                        synchronized(ed){o.modifiers.add(next)}
++                        update()
++                    }
++                }
++                return@section
++            }
++            if(baking29!=null){
++                button(p,"Cancel Fluid Bake"){baking29?.interrupt();baking29=null;builtKey="";refresh()}
++                return@section
++            }
++            if(d.fluid29.isNotEmpty()){
++                label(p,"Baked frames · "+d.fluid29.size+" · density")
++                button(p,"Export OpenVDB Sequence · ZIP"){
++                    val frames=d.fluid29
++                    file28("BMS_Fluid.zip"){Fluid29.zip(frames)}
++                }
++                button(p,"Free Fluid Bake"){ed.pushUndo("Free Fluid Bake");d.fluid29=emptyMap();update()}
++            }else{
++                specUI(p,d,o)
++                if(d["role"]==0f){
++                    val sources=scene.objects.filter{it!==o && it.mesh!=null}
++                    choice(p,"Flow Source",listOf("Auto")+sources.map{it.name},{sources.indexOfFirst{it.id==d.ref}+1}){i->d.ref=sources.getOrNull(i-1)?.id?:0L;update()}
++                    label(p,"Auto uses visible flow objects or a built-in preview source.")
++                    button(p,"Bake Fluid Cache"){
++                        val snapshot=synchronized(ed){ProjectIO.sceneToJson(scene)}
++                        val index=o.modifiers.indexOf(d)
++                        val job=Thread{
++                            val self=Thread.currentThread()
++                            val result=runCatching{Fluid29.bake(ProjectIO.sceneFromJson(snapshot),o.id,index)}
++                            post{
++                                if(baking29===self){
++                                    baking29=null
++                                    if(scene===ed.scene && o.modifiers.contains(d)){
++                                        result.fold({ed.pushUndo("Bake Fluid");d.fluid29=it},{toast(it.message?:"Bake failed")})
++                                        update()
++                                    }
++                                }
++                            }
++                        }
++                        baking29=job;job.start();builtKey="";refresh()
++                    }
++                }
++            }
++            button(p,"Remove Fluid"){ed.removeModifier(o,o.modifiers.indexOf(d));builtKey="";refresh()}
++        }
++    }
+     private fun buildPhysics(a: SceneObject?) {
+         val sc = ed.scene
+         if (a != null && a.hasGeometry) {
+@@ -5093,7 +5160,7 @@
+                     label(p, "Tip: subdivide a plane, pin a vertex group and play the timeline. Self collision uses vertex distances.")
+                     button(p, "Remove Cloth") { ed.removeModifier(a, a.modifiers.indexOf(md)); sc.phys.clear(); builtKey = ""; refresh() } }
+             }
+-            section("Fluid and Smoke", false) { p -> label(p, "Fluid and smoke simulation unavailable. ") }
++            if(a.type==ObjectType.MESH)fluidPanel29(a)
+         } else label(content, "Select a mesh, curve or text object for rigid body, collision and cloth physics.")
+         if (a != null) buildConstraintAndField(a)
+         section("Scene Physics") { p ->
+diff -urN before29/app/src/test/java/com/bms/studio/core/Fluid29Test.kt current/app/src/test/java/com/bms/studio/core/Fluid29Test.kt
+--- before29/app/src/test/java/com/bms/studio/core/Fluid29Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Fluid29Test.kt	2026-12-29 15:25:35.127541483 +0000
+@@ -0,0 +1,41 @@
++package com.bms.studio.core
++import org.junit.Test
++import org.junit.Assert.*
++import java.io.File
++import java.util.zip.ZipInputStream
++class Fluid29Test{
++    val s=Scene.defaultScene()
++    val o=s.active!!
++    val d=Modifier(ModType.FLUID)
++    init{o.modifiers.add(d);d.p["duration"]=3f;d.p["resolution"]=16f}
++    @Test fun cache(){
++        d.fluid29=Fluid29.bake(s,o.id,0)
++        val copy=ProjectIO.sceneFromJson(ProjectIO.sceneToJson(s))
++        val frames=copy.byId(o.id)!!.modifiers.first().fluid29
++        assertEquals(3,frames.size)
++        assertArrayEquals(d.fluid29.getValue(2),frames.getValue(2))
++        ZipInputStream(Fluid29.zip(frames).inputStream()).use{z->
++            for(i in 1..3){
++                assertTrue(z.nextEntry.name.endsWith(".vdb"))
++                assertTrue(Vdb43.read(z.readBytes()).density.any{it>0f})
++            }
++        }
++    }
++    @Test fun gas(){
++        d.p["kind"]=1f
++        val smoke=Fluid29.unpack(Fluid29.bake(s,o.id,0).getValue(3))
++        d.p["fire29"]=1f;d.p["burn29"]=3f
++        val flame=Fluid29.unpack(Fluid29.bake(s,o.id,0).getValue(3))
++        assertTrue(flame.density.sum()<smoke.density.sum())
++        assertNotNull(Fluid29.surface(flame,d).vcol)
++    }
++    @Test fun export(){
++        d.p["kind"]=1f;d.p["fire29"]=2f
++        for(i in 1..2){
++            val src=SceneObject(s.newId(),"Source"+i,ObjectType.MESH)
++            src.mesh=Mesh.cube(.4f);s.objects.add(src)
++            src.modifiers.add(Modifier(ModType.FLUID).apply{p["role"]=i.toFloat();p["flow29"]=3f;p["behavior29"]=1f})
++        }
++        File("build/fluid29.py").writeBytes(PhysicsExport28.script(s,File("src/main/assets/physics28.py").readText()))
++    }
++}
+diff -urN before29/docs/Properties-Phase29.md current/docs/Properties-Phase29.md
+--- before29/docs/Properties-Phase29.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase29.md	2026-12-29 15:25:35.129886118 +0000
+@@ -0,0 +1,4 @@
++# BMS 1.87.44 • Fluid
++Select a mesh under Physics and add a Liquid or Gas domain. Place another mesh inside it and add a matching Flow. Auto uses a preview source when none matches. Effectors use bounds. Set Start and Frames, then Bake Fluid Cache. Free the bake before changing sources. The project stores density grids. Export OpenVDB Sequence creates a ZIP of density frames.
++
++Mobile preview uses particles and surface reconstruction up to 40 divisions and 250 frames. Fire uses fuel decay and surface vertex colors. Inflow recycles samples and Outflow masks density. Animated sources use current-frame bounds. No Mantaflow, physically based combustion, foam or spray on Android. Cache is limited to 24 MB and ZIP to 48 MB. Scene Physics export transfers fluid settings to Blender 4.3 for a separate desktop bake. The preview source is not exported.
+diff -urN before29/tools/check_fluid29.py current/tools/check_fluid29.py
+--- before29/tools/check_fluid29.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/check_fluid29.py	2026-12-29 15:25:35.128816758 +0000
+@@ -0,0 +1,11 @@
++import bpy,runpy
++assert bpy.app.version[:2]==(4,3)
++sc=runpy.run_path("app/build/fluid29.py")["scene"]
++mods={m.fluid_type:m for o in sc.objects for m in o.modifiers if m.type=="FLUID"}
++domain=mods["DOMAIN"].domain_settings
++assert domain.domain_type=="GAS" and domain.cache_type=="MODULAR"
++assert domain.resolution_max==16 and domain.cache_frame_end==3
++flow=mods["FLOW"].flow_settings
++assert flow.flow_type=="BOTH" and flow.flow_behavior=="INFLOW"
++assert mods["EFFECTOR"].effector_settings is not None
++print("Blender 4.3 fluid domain, source and effector settings verified")
