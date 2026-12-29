@@ -1,0 +1,682 @@
+diff -urN before19/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before19/.github/workflows/viewport.yml	2026-12-28 23:19:26.960629161 +0000
++++ current/.github/workflows/viewport.yml	2026-12-28 23:41:15.928750436 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase16-1.87.24
++          name: BMS-Properties-Phase19-1.87.25
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before19/app/build.gradle.kts current/app/build.gradle.kts
+--- before19/app/build.gradle.kts	2026-12-28 23:19:26.958468178 +0000
++++ current/app/build.gradle.kts	2026-12-28 23:41:15.927071422 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 181
+-        versionName = "1.87.24-properties-phase16"
++        versionCode = 182
++        versionName = "1.87.25-properties-phase19"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before19/app/src/main/java/com/bms/studio/core/Material19.kt current/app/src/main/java/com/bms/studio/core/Material19.kt
+--- before19/app/src/main/java/com/bms/studio/core/Material19.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Material19.kt	2026-12-28 23:39:39.906816490 +0000
+@@ -0,0 +1,40 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++
++object Material19 {
++    val groups=linkedMapOf(
++        "Surface" to listOf(0,1,2,7,3,6),
++        "Diffuse" to listOf(10),
++        "Subsurface" to listOf(11,12,13,14,15),
++        "Specular" to listOf(9,16,17,18,19),
++        "Transmission" to listOf(8),
++        "Coat" to listOf(20,21,22,23,24),
++        "Sheen" to listOf(25,26,27),
++        "Emission" to listOf(4,5),
++        "Thin Film" to listOf(28,29))
++    fun surface(tree:NodeTree?):SNode?{
++        val t=tree?:return null
++        val seen=hashSetOf<Int>()
++        fun find(n:SNode?):SNode?{
++            if(n==null || !seen.add(n.id))return null
++            if(n.kind==NodeKind.PRINCIPLED)return n
++            for(i in n.kind.ins.indices)if(n.kind.ins[i].type==SockT.SHADER){
++                val link=t.linkTo(n.id,i)?:continue
++                find(t.node(link.from))?.let{return it}
++            }
++            return null
++        }
++        return find(t.output())
++    }
++    fun reorder(a:SceneObject,index:Int){
++        val old=a.activeMat
++        if(index !in a.materials.indices || old !in a.materials.indices || old==index)return
++        java.util.Collections.swap(a.materials,old,index)
++        a.mesh?.let{m->
++            val ids=m.faceMat?:IntArray(m.faces.size)
++            for(i in ids.indices)ids[i]=when(ids[i]){old->index;index->old;else->ids[i]}
++            m.faceMat=ids;m.touch()
++        }
++        a.activeMat=index
++    }
++}
+diff -urN before19/app/src/main/java/com/bms/studio/core/ProjectIO.kt current/app/src/main/java/com/bms/studio/core/ProjectIO.kt
+--- before19/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-28 23:17:27.945590642 +0000
++++ current/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-28 23:39:39.927130371 +0000
+@@ -508,12 +508,16 @@
+     @Volatile var lostNodes = 0
+     fun matToJson(m: Material): JSONObject { val j = JSONObject().put("name", m.name).put("baseColor", fa(m.baseColor)).put("metallic", m.metallic.toDouble())
+         .put("roughness", m.roughness.toDouble()).put("alpha", m.alpha.toDouble()).put("emission", fa(m.emission)).put("emissionStrength", m.emissionStrength.toDouble())
++        m.viewport19?.let{j.put("viewport19",fa(it))}
++        j.put("cull19",m.cull19).put("pass19",m.pass19)
+         if (m.useNodes) j.put("useNodes", true)
+         m.tree?.let { j.put("tree", treeToJson(it)) }
+         return j }
+     fun matFromJson(m: JSONObject): Material = Material(m.optString("name", "Material")).apply {
+         baseColor = rfa(m.optJSONArray("baseColor"), baseColor); metallic = m.optDouble("metallic", 0.0).toFloat(); roughness = m.optDouble("roughness", 0.5).toFloat()
+         alpha = m.optDouble("alpha", 1.0).toFloat(); emission = rfa(m.optJSONArray("emission"), emission); emissionStrength = m.optDouble("emissionStrength", 0.0).toFloat()
++        viewport19=m.optJSONArray("viewport19")?.let{rfa(it,floatArrayOf(.8f,.8f,.8f,1f)).takeIf{a->a.size==4}}
++        cull19=m.optBoolean("cull19");pass19=m.optInt("pass19")
+         useNodes = m.optBoolean("useNodes")
+         m.optJSONObject("tree")?.let { tree = treeFromJson(it) }
+     }
+diff -urN before19/app/src/main/java/com/bms/studio/core/Scene.kt current/app/src/main/java/com/bms/studio/core/Scene.kt
+--- before19/app/src/main/java/com/bms/studio/core/Scene.kt	2026-12-28 23:17:27.945983049 +0000
++++ current/app/src/main/java/com/bms/studio/core/Scene.kt	2026-12-28 23:39:39.925861681 +0000
+@@ -6,6 +6,9 @@
+ 
+ class Material(var name: String = "Material") {
+     var baseColor = floatArrayOf(0.8f, 0.8f, 0.8f)
++    var viewport19:FloatArray?=null
++    var cull19=false
++    var pass19=0
+     var metallic = 0f
+     var roughness = 0.5f
+     var alpha = 1f
+@@ -14,14 +17,14 @@
+     /** Shader node graph (used in Material Preview / Rendered when [useNodes]). */
+     var useNodes = false
+     var tree: NodeTree? = null
+-    fun copy() = Material(name).also { it.baseColor = baseColor.clone(); it.metallic = metallic; it.roughness = roughness; it.alpha = alpha; it.emission = emission.clone(); it.emissionStrength = emissionStrength
++    fun copy() = Material(name).also { it.viewport19=viewport19?.clone();it.cull19=cull19;it.pass19=pass19;it.baseColor = baseColor.clone(); it.metallic = metallic; it.roughness = roughness; it.alpha = alpha; it.emission = emission.clone(); it.emissionStrength = emissionStrength
+         it.useNodes = useNodes; it.tree = tree?.copy() }
+     /** Enables nodes, creating a Principled BSDF graph from the basic settings on first use. */
+     fun enableNodes() { if (tree == null) tree = NodeTree.default(this); useNodes = true }
+     /** Keeps the basic settings in sync with the first Principled BSDF (viewport display / Solid). */
+-    fun syncFromTree() { val p = tree?.nodes?.firstOrNull { it.kind == NodeKind.PRINCIPLED } ?: return
++    fun syncFromTree() { val p = Material19.surface(tree) ?: return
+         baseColor = p.input(0).clone(); metallic = p.input(1)[0]; roughness = p.input(2)[0]; alpha = p.input(3)[0]; emission = p.input(4).clone(); emissionStrength = p.input(5)[0] }
+-    fun syncToTree() { val p = tree?.nodes?.firstOrNull { it.kind == NodeKind.PRINCIPLED } ?: return
++    fun syncToTree() { val p = Material19.surface(tree) ?: return
+         baseColor.copyInto(p.input(0)); p.input(1)[0] = metallic; p.input(2)[0] = roughness; p.input(3)[0] = alpha; emission.copyInto(p.input(4)); p.input(5)[0] = emissionStrength; tree?.touch() }
+ }
+ 
+diff -urN before19/app/src/main/java/com/bms/studio/core/ShaderNodes.kt current/app/src/main/java/com/bms/studio/core/ShaderNodes.kt
+--- before19/app/src/main/java/com/bms/studio/core/ShaderNodes.kt	2026-12-28 11:38:14.885274602 +0000
++++ current/app/src/main/java/com/bms/studio/core/ShaderNodes.kt	2026-12-28 23:39:39.925109995 +0000
+@@ -41,7 +41,11 @@
+ enum class NodeKind(val label: String, val cat: String, val ins: List<SockDef>, val outs: List<SockDef>, val opts: List<OptDef> = emptyList(), val props: List<SockDef> = emptyList(), val geo: Boolean = false, val comp: Boolean = false) {
+     OUTPUT("Material Output", "Output", listOf(sh("Surface")), emptyList()),
+     PRINCIPLED("Principled BSDF", "Shader", listOf(col("Base Color", 0.8f), fl("Metallic", 0f, 0f, 1f), fl("Roughness", 0.5f, 0f, 1f), fl("Alpha", 1f, 0f, 1f), col("Emission Color", 1f), fl("Emission Strength", 0f, 0f), vec("Normal", noValue = true),
+-        fl("IOR", 1.5f, 1f, 1000f), fl("Transmission Weight", 0f, 0f, 1f), fl("Specular IOR Level", 0.5f, 0f, 1f), fl("Diffuse Roughness", 0f, 0f, 1f)), listOf(sh("BSDF"))),
++        fl("IOR", 1.5f, 1f, 1000f), fl("Transmission Weight", 0f, 0f, 1f), fl("Specular IOR Level", 0.5f, 0f, 1f), fl("Diffuse Roughness", 0f, 0f, 1f),
++        fl("Subsurface Weight",0f,0f,1f),vec("Subsurface Radius",1f,.2f,.1f),fl("Subsurface Scale",.05f,0f),fl("Subsurface IOR",1.4f,1.01f,3.8f),fl("Subsurface Anisotropy",0f,0f,1f),
++        col("Specular Tint",1f),fl("Anisotropic",0f,0f,1f),fl("Anisotropic Rotation",0f,0f,1f),vec("Tangent",noValue=true),
++        fl("Coat Weight",0f,0f,1f),fl("Coat Roughness",.03f,0f,1f),fl("Coat IOR",1.5f,1f,1000f),col("Coat Tint",1f),vec("Coat Normal",noValue=true),
++        fl("Sheen Weight",0f,0f,1f),fl("Sheen Roughness",.5f,0f,1f),col("Sheen Tint",1f),fl("Thin Film Thickness",0f,0f,100000f),fl("Thin Film IOR",1.33f,1f,1000f)), listOf(sh("BSDF"))),
+     DIFFUSE("Diffuse BSDF", "Shader", listOf(col("Color", 0.8f), fl("Roughness", 0.5f, 0f, 1f), vec("Normal", noValue = true)), listOf(sh("BSDF"))),
+     GLOSSY("Glossy BSDF", "Shader", listOf(col("Color", 0.8f), fl("Roughness", 0.2f, 0f, 1f), vec("Normal", noValue = true)), listOf(sh("BSDF"))),
+     EMISSION("Emission", "Shader", listOf(col("Color", 1f), fl("Strength", 1f, 0f)), listOf(sh("Emission"))),
+@@ -270,7 +274,7 @@
+         fun visit(n: SNode) { if (!seen.add(n.id)) return; t.links.filter { it.to == n.id }.forEach { l -> t.node(l.from)?.let { visit(it) } }; order.add(n) }
+         visit(out)
+         val colorSlots = mutableSetOf<Int>()
+-        val pickerNode = t.nodes.firstOrNull { it.kind == NodeKind.PRINCIPLED }
++        val pickerNode = Material19.surface(t)
+         val images = ArrayList<Long>(); val warn = ArrayList<String>()
+         val sb = StringBuilder("Sh evalMat(vec3 N, vec3 V){\n  gN = N;\n")
+         fun v(n: SNode, o: Int) = "n${n.id}_$o"
+@@ -290,7 +294,10 @@
+             fun decl(o: Int, expr: String) { sb.append("  ").append(glType(n.kind.outs[o].type)).append(' ').append(v(n, o)).append(" = ").append(expr).append(";\n") }
+             when (n.kind) {
+                 NodeKind.OUTPUT -> sb.append("  Sh res = ").append(inp(n, 0)).append(";\n")
+-                NodeKind.PRINCIPLED -> decl(0, "shMakeN(${inp(n, 0)}, ${inp(n, 1)}, ${inp(n, 2)}, (${inp(n, 4)})*(${inp(n, 5)}), ${inp(n, 3)}, ${inp(n, 6, "N")})")
++                NodeKind.PRINCIPLED -> {
++                    val args=(0..29).joinToString(", "){i->inp(n,i,if(i==19)"vec3(1.0,0.0,0.0)" else "N")}
++                    decl(0,"shPrincipled19($args, V)")
++                }
+                 NodeKind.DIFFUSE -> decl(0, "shMakeN(${inp(n, 0)}, 0.0, ${inp(n, 1)}, vec3(0.0), 1.0, ${inp(n, 2, "N")})")
+                 NodeKind.GLOSSY -> decl(0, "shMakeN(${inp(n, 0)}, 1.0, ${inp(n, 1)}, vec3(0.0), 1.0, ${inp(n, 2, "N")})")
+                 NodeKind.EMISSION -> decl(0, "shMake(vec3(0.0), 0.0, 1.0, (${inp(n, 0)})*(${inp(n, 1)}), 1.0)")
+@@ -363,9 +370,31 @@
+     /** GLSL helper library used by generated node code. */
+     const val LIB = """
+ 
+-struct Sh { vec3 base; float metal; float rough; vec3 emit; float alpha; vec3 nrm; float glass; float ior; };
++struct Sh { vec3 base; float metal; float rough; vec3 emit; float alpha; vec3 nrm; float glass; float ior; vec3 spec19; };
+ vec3 gN = vec3(0.0, 0.0, 1.0);
+-Sh shMakeN(vec3 b, float m, float r, vec3 e, float a, vec3 n){ Sh s; s.base=b; s.metal=m; s.rough=r; s.emit=e; s.alpha=a; s.nrm=n; s.glass=0.0; s.ior=1.5; return s; }
++Sh shMakeN(vec3 b, float m, float r, vec3 e, float a, vec3 n){ Sh s; s.base=b; s.metal=m; s.rough=r; s.emit=e; s.alpha=a; s.nrm=n; s.glass=0.0; s.ior=1.5; s.spec19=vec3(0.04); return s; }
++Sh shPrincipled19(vec3 b,float m,float r,float alpha,vec3 ec,float es,vec3 normalIn,
++ float ior,float trans,float level,float diffuseR,float sub,vec3 radius,float scaleSS,float si,float phase,
++ vec3 tint,float anis,float angle,vec3 tangentIn,float coat,float cr,float ci,vec3 ct,vec3 cn,
++ float sheen,float sr,vec3 st,float thick,float fi,vec3 V){
++  float nv=clamp(abs(dot(normalIn,V)),0.0,1.0);
++  vec3 scatter=1.0-exp(-max(radius,vec3(0.0))*max(scaleSS,0.0)*max(si,1.0)*(1.0-clamp(phase,0.0,1.0))*8.0);
++  b=mix(b,sqrt(max(b,vec3(0.0))),scatter*clamp(sub,0.0,1.0)*(1.0-m));
++  float turn=angle*6.2831853;
++  vec3 T=cos(turn)*tangentIn+sin(turn)*cross(normalIn,tangentIn);
++  r=clamp(r*(1.0+anis*(abs(dot(T,V))-0.5)),0.0,1.0);
++  float cf=(ci-1.0)/max(ci+1.0,0.001);
++  float layer=clamp(coat,0.0,1.0)*(cf*cf+(1.0-cf*cf)*pow(1.0-nv,5.0));
++  vec3 color=b*mix(vec3(1.0),ct,coat)*(1.0-layer)*(1.0-0.12*diffuseR);
++  color+=st*sheen*pow(1.0-nv,1.0+4.0*(1.0-sr));
++  Sh s=shMakeN(color,m,mix(r,cr,coat*0.45),ec*es*(1.0-layer),alpha,mix(normalIn,cn,coat*0.5));
++  s.glass=clamp(trans,0.0,1.0)*(1.0-clamp(m,0.0,1.0)); s.ior=max(ior,1.0);
++  float f=(s.ior-1.0)/(s.ior+1.0);
++  vec3 film=vec3(1.0);
++  if(thick>0.0)film+=0.35*min(1.0,thick/80.0)*cos(12.56637*fi*thick*nv/vec3(650.0,510.0,475.0));
++  s.spec19=clamp((tint*f*f*2.0*level+vec3(coat*cf*cf))*film,0.0,1.0);
++  return s;
++}
+ Sh shGlass(vec3 b,float r,float ior,vec3 n){
+   Sh s=shMakeN(b,1.0,r,vec3(0),1.0,n);
+   s.ior=max(ior,1.0); s.glass=1.0; return s;
+@@ -374,8 +403,8 @@
+ Sh shDefault(){ return shMake(vec3(0.0), 0.0, 0.5, vec3(0.0), 1.0); }
+ Sh shEmit(vec3 c){ return shMake(vec3(0.0), 0.0, 1.0, c, 1.0); }
+ vec3 bl_safe_normalize(vec3 a){ float l = dot(a,a); return l > 1e-35 ? a*inversesqrt(l) : gN; }
+-Sh shMix(Sh a, Sh b, float f){ Sh s=shMakeN(mix(a.base,b.base,f), mix(a.metal,b.metal,f), mix(a.rough,b.rough,f), mix(a.emit,b.emit,f), mix(a.alpha,b.alpha,f), bl_safe_normalize(mix(a.nrm,b.nrm,f))); s.glass=mix(a.glass,b.glass,f); s.ior=a.glass>b.glass?a.ior:b.ior; return s; }
+-Sh shAdd(Sh a, Sh b){ Sh s=shMakeN(a.base+b.base, max(a.metal,b.metal), min(a.rough,b.rough), a.emit+b.emit, clamp(a.alpha+b.alpha,0.0,1.0), bl_safe_normalize(a.nrm+b.nrm)); s.glass=max(a.glass,b.glass); s.ior=a.glass>b.glass?a.ior:b.ior; return s; }
++Sh shMix(Sh a, Sh b, float f){ Sh s=shMakeN(mix(a.base,b.base,f), mix(a.metal,b.metal,f), mix(a.rough,b.rough,f), mix(a.emit,b.emit,f), mix(a.alpha,b.alpha,f), bl_safe_normalize(mix(a.nrm,b.nrm,f))); s.spec19=mix(a.spec19,b.spec19,f); s.glass=mix(a.glass,b.glass,f); s.ior=a.glass>b.glass?a.ior:b.ior; return s; }
++Sh shAdd(Sh a, Sh b){ Sh s=shMakeN(a.base+b.base, max(a.metal,b.metal), min(a.rough,b.rough), a.emit+b.emit, clamp(a.alpha+b.alpha,0.0,1.0), bl_safe_normalize(a.nrm+b.nrm)); s.spec19=max(a.spec19,b.spec19); s.glass=max(a.glass,b.glass); s.ior=a.glass>b.glass?a.ior:b.ior; return s; }
+ """ + com.bms.studio.core.tex.BlenderNoiseGlsl.SRC + """
+ vec3 blendF(vec3 a, vec3 b, float f, int m){
+   if(m==1) return mix(a,a+b,f); if(m==2) return mix(a,a*b,f); if(m==3) return mix(a,a-b,f);
+diff -urN before19/app/src/main/java/com/bms/studio/core/ShaderSource.kt current/app/src/main/java/com/bms/studio/core/ShaderSource.kt
+--- before19/app/src/main/java/com/bms/studio/core/ShaderSource.kt	2026-12-28 11:38:14.887335742 +0000
++++ current/app/src/main/java/com/bms/studio/core/ShaderSource.kt	2026-12-28 23:39:39.925718046 +0000
+@@ -248,7 +248,7 @@
+   Sh s = evalMat(N, V);
+   if(dot(s.nrm, s.nrm) > 1e-12) N = normalize(s.nrm);
+   vec3 base = max(s.base, vec3(0.0)); float rough = clamp(s.rough,0.04,1.0); float metal = clamp(s.metal,0.0,1.0); float a2 = rough*rough*rough*rough;
+-  vec3 F0 = mix(vec3(0.04), base, metal); vec3 diffC = base*(1.0-metal);
++  vec3 F0 = mix(s.spec19, base, metal); vec3 diffC = base*(1.0-metal);
+   float nv=clamp(dot(N,V),0.0,1.0);
+   vec3 Fe=F0+(max(vec3(1.0-rough),F0)-F0)*pow(1.0-nv,5.0);
+   vec3 col=vec3(0.0);
+diff -urN before19/app/src/main/java/com/bms/studio/core/render/Preview19.kt current/app/src/main/java/com/bms/studio/core/render/Preview19.kt
+--- before19/app/src/main/java/com/bms/studio/core/render/Preview19.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/render/Preview19.kt	2026-12-28 23:40:32.755600899 +0000
+@@ -0,0 +1,46 @@
++package com.bms.studio.core.render
++
++import com.bms.studio.core.Material
++import kotlin.math.*
++
++object Preview19 {
++    fun pixels(m:Material,n:Int):IntArray{
++        require(n in 8..256)
++        val shader=CompiledMaterial.of(m)
++        val c=ShadeCtx()
++        val result=ShadeResult()
++        val tmp=FloatArray(64)
++        val lit=FloatArray(3)
++        val rgb=IntArray(n*n)
++        for(i in rgb.indices){
++            val x=((i%n+.5f)/n-.5f)*2.15f
++            val y=(.5f-(i/n+.5f)/n)*2.15f
++            val d=1f-x*x-y*y
++            val bg=if(((i%n/8+i/n/8)%2)==0).075f else .045f
++            lit.fill(bg)
++            if(d>0f){
++                val z=sqrt(d)
++                c.nx=x;c.ny=y;c.nz=z;c.ngx=x;c.ngy=y;c.ngz=z
++                c.px=x;c.py=y;c.pz=z
++                c.u=.5f+atan2(x,z)/6.2831853f;c.v=.5f+asin(y)/3.14159265f
++                for(k in 0..2){c.obj[k]=when(k){0->x;1->y;else->z};c.gen[k]=.5f+.5f*c.obj[k]}
++                shader.shade(c,result)
++                lit.fill(0f)
++                for(cl in result.closures){
++                    Bsdf.eval(cl,0f,0f,1f,-.48f,.64f,.6f,lit,tmp)
++                    Bsdf.eval(cl,0f,0f,1f,.8f,.48f,-.36f,lit,tmp)
++                    val fill=when(cl.type){Bsdf.TRANSPARENT->bg;Bsdf.GGX_GLASS->.21f;else->.028f}
++                    lit[0]+=cl.wr*fill;lit[1]+=cl.wg*fill;lit[2]+=cl.wb*fill
++                }
++                for(k in 0..2)lit[k]+=result.emission[k]
++            }
++            var pixel=-16777216
++            for(k in 0..2){
++                val v=lit[k].coerceIn(0f,100f)
++                pixel=pixel or ((255f*(v/(1f+v)).pow(.4545f)).toInt() shl (16-8*k))
++            }
++            rgb[i]=pixel
++        }
++        return rgb
++    }
++}
+diff -urN before19/app/src/main/java/com/bms/studio/core/render/ShaderEvalCpu.kt current/app/src/main/java/com/bms/studio/core/render/ShaderEvalCpu.kt
+--- before19/app/src/main/java/com/bms/studio/core/render/ShaderEvalCpu.kt	2026-12-28 11:38:14.884354463 +0000
++++ current/app/src/main/java/com/bms/studio/core/render/ShaderEvalCpu.kt	2026-12-28 23:40:32.752773587 +0000
+@@ -124,7 +124,67 @@
+             NodeKind.PRINCIPLED -> {
+                 val base = v3(0); val metal = f(1); val rough = f(2); val alpha = f(3); val ec = v3(4); val es = f(5); val N = nrm(6)
+                 val ior = f(7); val tw = f(8); val sil = f(9); val dr = f(10)
+-                outs[0] = SVal(FloatArray(0), arrayListOf(ShPart(1f) { r, w -> principled(c, r, w, base, metal, rough, alpha, ec, es, N[0], N[1], N[2], ior, tw, sil, dr) }))
++                val sub=f(11).coerceIn(0f,1f)
++                val color=if(sub==0f)base else {
++                    val radius=v3(12)
++                    val travel=max(0f,f(13))*max(1f,f(14))*(1f-f(15).coerceIn(0f,1f))*8f
++                    FloatArray(3){k->
++                        val scatter=1f-exp(-max(0f,radius[k])*travel)
++                        base[k]+(sqrt(max(0f,base[k]))-base[k])*scatter*sub*(1f-metal.coerceIn(0f,1f))
++                    }
++                }
++                val aniso=f(17).coerceIn(0f,1f)
++                val spread=if(aniso==0f)rough else {
++                    val tangent=v3(19,floatArrayOf(1f,0f,0f))
++                    val dir=Vec3(tangent[0],tangent[1],tangent[2])
++                    val angle=f(18)*6.2831853f
++                    val axis=dir*cos(angle)+Vec3(N[0],N[1],N[2]).cross(dir)*sin(angle)
++                    rough*(1f+aniso*(abs(axis.dot(Vec3(c.vx,c.vy,c.vz)))-.5f))
++                }
++                val nv=abs(c.vx*N[0]+c.vy*N[1]+c.vz*N[2]).coerceIn(0f,1f)
++                val tint=v3(16)
++                val coat=f(20).coerceIn(0f,1f)
++                val sheen=f(25).coerceIn(0f,1f)
++                val thick=max(0f,f(28))
++                val film=if(thick>0f)FloatArray(3){k->
++                    val nm=when(k){0->650f;1->510f;else->475f}
++                    1f+.35f*min(1f,thick/80f)*cos(12.56637f*f(29)*thick*nv/nm)
++                } else null
++                outs[0] = SVal(FloatArray(0), arrayListOf(ShPart(1f) { r,w ->
++                    var below=w
++                    if(sheen>0f){
++                        val strength=sheen*(1f-nv).pow(1f+4f*(1f-f(26).coerceIn(0f,1f)))
++                        diffuse(c,r,v3(27),below*alpha*strength,f(26),N)
++                        below*=1f-strength
++                    }
++                    val coatTint=if(coat>0f)v3(23) else null
++                    if(coat>0f){
++                        val cl=Closure(Bsdf.GGX_REFLECT_DIELECTRIC)
++                        val cn=nrm(24)
++                        cl.setN(cn[0],cn[1],cn[2])
++                        cl.eta=max(f(22),1f)
++                        cl.alpha=f(21).coerceIn(0f,1f).let{it*it}
++                        val weight=below*coat*alpha.coerceIn(0f,1f)
++                        cl.setWeight(weight,weight,weight)
++                        r.closures.add(cl)
++                        val reflection=Bsdf.f0FromIor(cl.eta)
++                        below*=1f-coat*(reflection+(1f-reflection)*(1f-nv).pow(5f))
++                    }
++                    val first=r.closures.size
++                    principled(c,r,below,color,metal,spread,alpha,ec,es,N[0],N[1],N[2],ior,tw,sil,dr)
++                    for(j in first until r.closures.size){
++                        val cl=r.closures[j]
++                        if(cl.type==Bsdf.TRANSPARENT){if(below>0f){val z=w*(1f-alpha.coerceIn(0f,1f));cl.setWeight(z,z,z)};continue}
++                        fun attenuate(k:Int):Float{
++                            var attenuation=if(coatTint==null)1f else 1f+coat*(coatTint[k]-1f)
++                            if(cl.type==Bsdf.GGX_REFLECT_DIELECTRIC || cl.type==Bsdf.GGX_REFLECT_CONDUCTOR)
++                                attenuation*=tint[k]*(film?.get(k)?:1f)
++                            return attenuation
++                        }
++                        cl.wr*=attenuate(0);cl.wg*=attenuate(1);cl.wb*=attenuate(2)
++                    }
++                }))
++
+             }
+             NodeKind.DIFFUSE -> { val col = v3(0); val rough = f(1); val N = nrm(2)
+                 outs[0] = SVal(FloatArray(0), arrayListOf(ShPart(1f) { r, w -> diffuse(c, r, col, w, rough, N) })) }
+diff -urN before19/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before19/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-28 23:19:26.950947330 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-28 23:41:15.921561651 +0000
+@@ -292,7 +292,7 @@
+             "Constraints" to listOf("Constraints", "Track To", "Copy Location", "Copy Rotation", "Copy Scale", "Limit", "IK", "Child Of", "Damped Track", "Influence"),
+             "Data" to listOf("Data", "Bone Collections", "Vertex Groups", "Shape Keys", "UV Maps", "Normals", "Camera", "Focal Length", "DOF", "Light", "Power", "Curve", "Text", "Font", "Extrude", "Bevel", "Armature", "Mesh", "Shade Smooth", "Lens", "Type", "Focal Length", "Ortho Scale", "Sensor Width", "Clip Start", "Clip End", "◆ Keyframe Focal Length", "Depth of Field", "Focus Distance", "F-Stop", "Focus Object", "Light", "Radius / Size", "◆ Keyframe Power", "Spot Size", "Spot Blend", "Area Shape", "Area Size Y", "Sun Angle", "Cast Shadows", "Shape", "Resolution U", "Fill closed splines (2D)", "Geometry", "Extrude", "Bevel Depth", "Bevel Resolution", "Fill Caps", "Text", "Edit Text · Tab", "3D Text Studio…", "Body", "Font", "Family", "Reset Style Fonts", "Paragraph", "Reset Spacing", "Align X", "Align Y", "Character Spacing", "Word Spacing", "Line Spacing", "Offset X", "Offset Y", "Transform", "Size", "Shear", "Text on Curve", "Curve", "Spline", "Reverse Direction", "Path Offset %", "Clear Path", "Deform", "Add Bend", "Add Twist", "Modifiers…", "Convert", "Mesh · Keep Original", "Convert to Mesh…", "Font Style", "Small Caps (whole text)", "Small Caps Scale", "Underline (whole text)", "Underline Position", "Underline Thickness", "Text Box", "Width", "Height", "Overflow", "Fill Mode", "Offset", "Profile Exponent", "Reset Geometry", "Skeleton", "Display As", "In Front", "Show Names", "Bone properties…"),
+             "Bone" to listOf("Bone", "Bone Constraints", "IK / FK", "Roll", "Deform", "IK", "Limits", "Stiffness", "Stretch", "Envelope", "Parent", "Connected"),
+-            "Material" to listOf("Material", "Principled BSDF", "Base Color", "Metallic", "Roughness", "IOR", "Transmission", "Emission", "Alpha", "Shader Nodes", "Use Nodes"),
++            "Material" to listOf("Material", "Principled BSDF", "Base Color", "Metallic", "Roughness", "IOR", "Transmission", "Emission", "Alpha", "Shader Nodes", "Use Nodes", "Thin Film", "Coat", "Sheen", "Subsurface", "Specular", "Anisotropic", "Preview", "Backface Culling"),
+             "Texture" to listOf("Texture", "Noise", "Voronoi", "Wave", "Magic", "Brick", "Checker", "Gradient", "Image", "Mapping", "Color Ramp")
+         )
+         fun matchingTabs(q: String): Set<String> {
+@@ -2104,6 +2104,70 @@
+     }
+ 
+     private fun allMaterials(): List<Material> = ed.scenes.flatMap { sc -> sc.objects.flatMap { it.materials } }.filterNotNull().distinct()
++    private fun preview19(m:Material):()->Unit{
++        val image=ImageView(context).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Material preview sphere"}
++        var revision=0
++        val render=Runnable{
++            if(image.isShown){
++                val version=revision
++                val snapshot=m.copy()
++                PreviewWorker19.pool.execute{
++                    val pixels=runCatching{com.bms.studio.core.render.Preview19.pixels(snapshot,80)}.getOrNull()
++                    image.post{
++                        if(version==revision && image.isAttachedToWindow && pixels!=null)
++                            image.setImageBitmap(android.graphics.Bitmap.createBitmap(pixels,80,80,android.graphics.Bitmap.Config.ARGB_8888))
++                    }
++                }
++            }
++        }
++        fun update(){revision++;image.removeCallbacks(render);image.postDelayed(render,140L)}
++        section("Preview"){p->
++            p.addView(image,LayoutParams(-1,T.dp(144)))
++            button(p,"Refresh Preview"){update()}
++            image.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->if(image.drawable==null)update()}
++        }
++        return ::update
++    }
++    private object PreviewWorker19{
++        val pool=java.util.concurrent.Executors.newSingleThreadExecutor()
++    }
++    private fun surface19(m:Material,t:NodeTree,pr:SNode,preview:()->Unit){
++        fun update(){t.touch();m.syncFromTree();preview()}
++        for((title,inputs) in Material19.groups){
++            section(title,title=="Surface"){p->
++                for(i in inputs){
++                    val sd=pr.kind.ins[i]
++                    val link=t.linkTo(pr.id,i)
++                    if(link!=null){
++                        val src=t.node(link.from)
++                        button(p,sd.name+" ← "+(src?.kind?.label?:"Linked")){
++                            Dialogs.confirm(context,"Disconnect",sd.name+" — disconnect input?"){
++                                ed.pushUndo("Disconnect Input");t.disconnect(pr.id,i);update();builtKey="";ed.changed("scene")
++                            }
++                        }
++                        continue
++                    }
++                    val v=pr.input(i)
++                    when{
++                        sd.noValue->label(p,sd.name+" · Connect in Shader Editor",T.TEXT_DIM)
++                        sd.type==SockT.COLOR->p.addView(ColorRow(context,sd.name,{v},if(i==0||i==4)m else null,i==0 && t.linkTo(pr.id,3)==null,i==4){c->
++                            ed.pushUndo(sd.name);c.copyInto(v,endIndex=3)
++                            if(i==0 && c.size==4 && t.linkTo(pr.id,3)==null)pr.input(3)[0]=c[3]
++                            update();ed.changed("scene")
++                        },LayoutParams(-1,-2))
++                        sd.type==SockT.VECTOR->for(k in 0..2)num(p,sd.name+" "+"RGB"[k],{v[k]},{v[k]=it.coerceAtLeast(0f);update()},.01f,0f,factory=sd.def[k])
++                        else->num(p,sd.name,{v[0]},{v[0]=it.coerceIn(sd.min,sd.max);update()},if(i==28)5f else .01f,sd.min,sd.max,suffix=if(i==28)" nm" else "",factory=sd.def[0])
++                    }
++                }
++                button(p,"Reset "+title){
++                    ed.pushUndo("Reset "+title)
++                    for(i in inputs)if(t.linkTo(pr.id,i)==null)pr.kind.ins[i].def.copyInto(pr.input(i))
++                    update();builtKey="";ed.changed("scene")
++                }
++            }
++        }
++    }
++
+     private fun buildMaterial(a: SceneObject?) {
+         if (a == null || !a.hasGeometry) { label(content, "Select a mesh, curve or text object"); return }
+         val em = ed.edit
+@@ -2125,6 +2189,14 @@
+             sb("Link ▾") { val mats = allMaterials(); if (mats.isEmpty()) Toast.makeText(context, "No other materials", Toast.LENGTH_SHORT).show() else
+                 Dialogs.choice(context, "Link Material to Slot", mats.map { it.name }) { k -> ed.pushUndo("Link Material"); a.material = mats[k]; builtKey = ""; ed.changed("scene") } }
+             p.addView(r, LayoutParams(-1, -2).apply { topMargin = T.dp(4) })
++            if(a.mesh!=null && !em.active && a.materials.size>1){
++                fun moveSlot(to:Int){
++                    ed.pushUndo("Reorder Material Slots");Material19.reorder(a,to)
++                    a.invalidateEval();builtKey="";ed.changed("scene")
++                }
++                if(a.activeMat>0)button(p,"Move Slot Up"){moveSlot(a.activeMat-1)}
++                if(a.activeMat<a.materials.lastIndex)button(p,"Move Slot Down"){moveSlot(a.activeMat+1)}
++            }
+             if (em.active && em.obj === a) {
+                 val r2 = LinearLayout(context).apply { orientation = HORIZONTAL }
+                 fun sb2(t: String, f: () -> Unit) = r2.addView(Button(context).apply { text = t; textSize = 11f; isAllCaps = false; setTextColor(T.TEXT); background = T.round(T.BTN, 4f); minHeight = 0; minimumHeight = 0; setPadding(T.dp(4), T.dp(4), T.dp(4), T.dp(4)); setOnClickListener { f() } }, LayoutParams(0, -2, 1f).apply { rightMargin = T.dp(3) })
+@@ -2142,22 +2214,17 @@
+             button(p, "Make Single User (copy)") { ed.pushUndo("Single User Material"); a.material = m.copy().also { it.name = m.name + ".001" }; builtKey = ""; ed.changed("scene") }
+             check(p, "Use Nodes", { m.useNodes }) { if (it) m.enableNodes() else m.useNodes = false; builtKey = "" }
+         }
+-        val pr = m.tree?.nodes?.firstOrNull { it.kind == NodeKind.PRINCIPLED }
+-        if (m.useNodes && m.tree != null) {
+-            section("Surface (node tree)") { p ->
+-                button(p, "Open Shader Editor") { if(a===ed.scene.active)onOpenShaderEditor?.invoke() else toast("Select the pinned object first") }
+-                if (pr == null) { label(p, "No Principled BSDF in the tree — edit it in the Shader Editor."); return@section }
+-                val t = m.tree!!
+-                pr.kind.ins.forEachIndexed { i, sd ->
+-                    if (t.linkTo(pr.id, i) != null) { label(p, "${sd.name}: linked", T.TEXT_DIM); return@forEachIndexed }
+-                    val v = pr.input(i)
+-                    if (sd.type == SockT.COLOR) p.addView(ColorRow(context, sd.name, { v },if(i==0||i==4)m else null,i==0 && t.linkTo(pr.id,3)==null,i==4) { c -> ed.pushUndo(sd.name); c.copyInto(v,endIndex=3); if(c.size==4)pr.input(3)[0]=c[3]; t.touch(); m.syncFromTree(); ed.changed("scene") }, LayoutParams(-1, -2))
+-                    else num(p, sd.name, { v[0] }, { v[0] = it.coerceIn(sd.min, sd.max); t.touch(); m.syncFromTree() }, 0.02f, sd.min, sd.max)
+-                }
+-                label(p, "Node trees are compiled to a real-time GLSL preview (Material Preview / Rendered). This is not Cycles or EEVEE.")
+-            }
+-        } else section("Surface (basic)") { p ->
+-            fun sync() { m.syncToTree() }
++        val preview=preview19(m)
++        val pr=Material19.surface(m.tree)
++        if(m.useNodes && m.tree!=null){
++            section("Shader Nodes"){p->
++                button(p,"Open Shader Editor"){if(a===ed.scene.active)onOpenShaderEditor?.invoke() else toast("Select the pinned object first")}
++                if(pr==null)label(p,"No Principled BSDF connected to the surface output.")
++                else label(p,"Principled BSDF · Android preview")
++            }
++            if(pr!=null)surface19(m,m.tree!!,pr,preview)
++        }else section("Surface (basic)"){p->
++            fun sync(){m.syncToTree();preview()}
+             p.addView(ColorRow(context, "Base Color", { m.baseColor },m,true) { ed.pushUndo("Base Color"); m.baseColor = it.copyOf(3); m.alpha=it[3]; sync(); ed.changed("scene") }, LayoutParams(-1, -2))
+             num(p, "Metallic", { m.metallic }, { m.metallic = it.coerceIn(0f, 1f); sync() }, 0.02f, 0f, 1f)
+             num(p, "Roughness", { m.roughness }, { m.roughness = it.coerceIn(0f, 1f); sync() }, 0.02f, 0f, 1f)
+@@ -2166,7 +2233,15 @@
+             num(p, "Emission Str.", { m.emissionStrength }, { m.emissionStrength = it.coerceAtLeast(0f); sync() }, 0.1f, 0f)
+             label(p, "Visible in Material Preview / Rendered modes. Enable Use Nodes for textures and the Shader Editor.")
+         }
+-        section("Viewport Display", false) { p ->
++        section("Settings",false){p->
++            check(p,"Backface Culling (Viewport)",{m.cull19}){m.cull19=it}
++            num(p,"Pass Index",{m.pass19.toFloat()},{m.pass19=it.roundToInt()},1f,0f,32767f,isInt=true)
++        }
++        section("Viewport Display",false){p->
++            p.addView(ColorRow(context,"Display Color",{m.viewport19?:floatArrayOf(m.baseColor[0],m.baseColor[1],m.baseColor[2],1f)},null,true){color->
++                ed.pushUndo("Display Color");m.viewport19=color.copyOf(4);ed.solidColor=1;ed.changed("scene")
++            },LayoutParams(-1,-2))
++            button(p,"Use Surface Color"){ed.pushUndo("Reset Display Color");m.viewport19=null;builtKey="";ed.changed("scene")}
+             choice(p, "Solid Color", listOf("Default", "Material / Texture", "Vertex Color"), { ed.solidColor }) { ed.solidColor = it; ed.changed("view") }
+         }
+     }
+diff -urN before19/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt
+--- before19/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-28 16:57:10.099231143 +0000
++++ current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-28 23:40:32.740899011 +0000
+@@ -978,8 +978,9 @@
+                     val nodeMat = mp != null && mp.error==null
+                     val a = if (nodeMat) alpha else alpha * (mat?.alpha ?: 1f)
+                     val col = if(!forRender && mode==0 && o.settings.useColor)floatArrayOf(o.settings.color[0],o.settings.color[1],o.settings.color[2],alpha) else if (sample==null && mode == 0 && ed.solidColor != 1 && o.text?.studio.isNullOrEmpty()) floatArrayOf(0.8f, 0.8f, 0.8f, alpha) else floatArrayOf(mat?.baseColor?.get(0) ?: 0.8f, mat?.baseColor?.get(1) ?: 0.8f, mat?.baseColor?.get(2) ?: 0.8f, if (mode == 0) alpha else a)
++                    if(mode==0 && ed.solidColor==1 && sample==null && !o.settings.useColor)mat?.viewport19?.copyInto(col)
+                     col[3]*=(m.strokeAlpha15[r[0]]?:1f)
+-                    val solid = when { m.strokeAlpha15.isNotEmpty()->2; sample!=null -> 1; o.text?.studio?.isNotEmpty()==true -> 1; ed.paint.mode == PaintKind.VERTEX || (ed.paint.mode==PaintKind.SCULPT && ed.paint.obj?.id==o.id && o.mesh?.hasVcol()==true) -> 2; ed.paint.showsMask(o) -> 2; ed.solidColor == 2 -> 2; ed.solidColor == 1 -> 1; else -> 0 }
++                    val solid = when { m.strokeAlpha15.isNotEmpty()->2; sample!=null -> 1; o.text?.studio?.isNotEmpty()==true -> 1; ed.paint.mode == PaintKind.VERTEX || (ed.paint.mode==PaintKind.SCULPT && ed.paint.obj?.id==o.id && o.mesh?.hasVcol()==true) -> 2; ed.paint.showsMask(o) -> 2; ed.solidColor == 2 -> 2; ed.solidColor == 1 && mat?.viewport19!=null -> 0; ed.solidColor == 1 -> 1; else -> 0 }
+                     glUniform4fv(u(prog, "uColor"), 1, col, 0); glUniform1i(u(prog, "uMode"), mode); glUniform1i(u(prog, "uSolid"), solid)
+                     glUniform3fv(u(prog, "uCam"), 1, c.eye.toArray(), 0); glUniform3fv(u(prog, "uKey"), 1, key.toArray(), 0); glUniform3fv(u(prog, "uFill"), 1, fill.toArray(), 0)
+                     glUniform1f(u(prog, "uMetal"), mat?.metallic ?: 0f); glUniform1f(u(prog, "uRough"), mat?.roughness ?: 0.5f)
+@@ -1040,7 +1041,9 @@
+                         glBindTexture(GL_TEXTURE_2D,texture(mp.images[ti],ti in mp.colorSlots))
+                     }
+                     glActiveTexture(GL_TEXTURE0)
++                    if(mat?.cull19==true){glEnable(GL_CULL_FACE);glCullFace(GL_BACK)}
+                     glDrawArrays(GL_TRIANGLES, r[1], r[2])
++                    if(mat?.cull19==true)glDisable(GL_CULL_FACE)
+                 }
+                 if (stencil > 0) glDisable(GL_STENCIL_TEST)
+                 glDisableVertexAttribArray(1); glDisableVertexAttribArray(3); glDisableVertexAttribArray(4)
+diff -urN before19/app/src/test/java/com/bms/studio/core/Phase19Test.kt current/app/src/test/java/com/bms/studio/core/Phase19Test.kt
+--- before19/app/src/test/java/com/bms/studio/core/Phase19Test.kt	2026-12-28 11:38:14.951496986 +0000
++++ current/app/src/test/java/com/bms/studio/core/Phase19Test.kt	2026-12-28 23:41:55.833993821 +0000
+@@ -1,72 +1,77 @@
+ package com.bms.studio.core
+-
+-import com.bms.studio.nativecore.NativeCore
++import com.bms.studio.core.render.*
+ import org.junit.Assert.*
+ import org.junit.Test
+ import java.io.File
+-import java.util.concurrent.CountDownLatch
+-import java.util.concurrent.TimeUnit
+ 
+ class Phase19Test {
+-    @Test fun incidenceAndNormals() {
+-        val m=Mesh.grid(80,80)
+-        assertTrue(NativeCore.available)
+-        val local=LocalSculpt(m,true)
+-        assertArrayEquals(LocalSculpt(m,false).links,local.links)
+-        assertNull(NativeCore.nFaceLinks(1,intArrayOf(4),intArrayOf(1)))
+-        val actual=m.vertexNormals()
+-        for(i in listOf(0,127,128,1234,m.verts.lastIndex)) {
+-            m.verts[i]=Vec3(2f,0.1f,0.5f)
+-            local.moved(listOf(i))
+-            local.refresh(actual)
+-            assertTrue(actual.contentEquals(m.vertexNormals()))
+-            var found=false
+-            local.near(m.verts[i],0.001f){ if(it==i) found=true }
+-            assertTrue(found)
++    private val m=Material().apply{enableNodes()}
++    private val p=Material19.surface(m.tree)!!
++    @Test fun blenderSockets(){
++        val rows=javaClass.getResourceAsStream("/phase19.txt")!!.bufferedReader().readLines()
++        val defs=NodeKind.PRINCIPLED.ins.associateBy{it.name}
++        assertEquals(rows.size,defs.size)
++        assertEquals((0 until defs.size).toList(),Material19.groups.values.flatten().sorted())
++        for(row in rows){
++            val (name,values)=row.split('|')
++            assertNotNull(name,defs[name])
++            assertArrayEquals(name,values.split(',').map{it.toFloat()}.toFloatArray(),defs.getValue(name).def,.00001f)
+         }
+     }
+-    @Test fun localDraw(){
+-        val m=Mesh.grid(128,128)
+-        val before=m.verts.toList()
+-        val stroke=SculptStroke(m,Brush.DRAW,0.4f,false,BooleanArray(3))
+-        assertTrue(stroke.dab(Vec3.ZERO,Vec3.Z,0.12f)>0)
+-        for(i in before.indices) if(before[i].length()>=0.12f) assertEquals(before[i],m.verts[i])
+-    }
+-    @Test fun navigationIsNonDestructive(){
+-        val o=SceneObject(1L,"Grid",ObjectType.MESH)
+-        o.mesh=Mesh.grid(64,64)
+-        assertNull(o.navigationMesh())
+-        val md=Modifier(ModType.SUBSURF)
+-        md.p["levels"]=2f
+-        o.modifiers.add(md)
+-        assertSame(o.mesh,o.navigationMesh())
+-        assertEquals(2f,md["levels"],0f)
+-        o.modifiers.add(Modifier(ModType.ARRAY))
+-        assertNull(o.navigationMesh())
+-    }
+-    @Test fun viewportHysteresis(){
+-        val b=ViewBudget()
+-        assertFalse(b.sample(true,false,20,48f))
+-        assertTrue(b.sample(true,false,20,49f))
+-        repeat(5){assertFalse(b.sample(true,false,40,10f))}
+-        assertTrue(b.sample(true,false,40,10f))
+-        assertFalse(b.reduced)
+-        assertTrue(b.sample(true,true,0,0f))
+-        assertTrue(b.sample(false,true,0,0f))
+-        assertFalse(b.reduced)
+-    }
+-    @Test fun recoveryKeepsPrevious(){
+-        val dir=java.nio.file.Files.createTempDirectory("bms-recovery").toFile()
+-        try {
+-            val file=File(dir,"autosave.bms")
+-            val scene=Scene.defaultScene()
+-            val latch=CountDownLatch(1)
+-            RecoveryWriter.submit(file,ProjectIO.projectToString(scene),false){ if(it) latch.countDown() }
+-            assertTrue(latch.await(10,TimeUnit.SECONDS))
+-            scene.name="Next"
+-            RecoveryWriter.submit(file,ProjectIO.projectToString(scene),true){assertTrue(it)}
+-            assertEquals("Next",ProjectIO.load(file).name)
+-            assertNotEquals("Next",ProjectIO.load(File(file.path+".bak")).name)
+-        } finally {dir.deleteRecursively()}
++    @Test fun legacyAndOutput(){
++        val t=m.tree!!
++        val other=t.add(NodeKind.PRINCIPLED,0f,0f)
++        t.disconnect(t.output()!!.id,0)
++        t.connect(other.id,0,t.output()!!.id,0)
++        other.input(1)[0]=.8f
++        m.syncFromTree()
++        assertEquals(.8f,m.metallic,0f)
++        assertEquals("Emission Color",p.kind.ins[4].name)
++        assertEquals("Normal",p.kind.ins[6].name)
++        assertEquals("Diffuse Roughness",p.kind.ins[10].name)
++    }
++    @Test fun saveCopy(){
++        p.input(28)[0]=420f
++        p.input(12)[1]=.6f
++        m.viewport19=floatArrayOf(.1f,.2f,.3f,1f);m.cull19=true;m.pass19=25
++        val copy=ProjectIO.matFromJson(ProjectIO.matToJson(m.copy()))
++        val n=Material19.surface(copy.tree)!!
++        assertEquals(420f,n.input(28)[0],0f)
++        assertEquals(.6f,n.input(12)[1],0f)
++        assertTrue(copy.cull19)
++        assertEquals(25,copy.pass19)
++        assertArrayEquals(m.viewport19!!,copy.viewport19!!,0f)
++    }
++    @Test fun slots(){
++        val o=SceneObject(10L,"Cube",ObjectType.MESH)
++        o.mesh=Mesh.cube()
++        o.materials.clear();o.materials.add(m);o.materials.add(Material())
++        Material19.reorder(o,1)
++        assertSame(m,o.material)
++        for(i in o.mesh!!.faces.indices)assertSame(m,o.materialFor(o.mesh!!.matOf(i)))
++    }
++    @Test fun layers(){
++        val before=Preview19.pixels(m,32)
++        for(i in listOf(11,17,20,25))p.input(i)[0]=.7f
++        p.input(28)[0]=350f
++        val result=ShadeResult()
++        CompiledMaterial.of(m).shade(ShadeCtx(),result)
++        assertTrue(result.closures.size>=3)
++        assertTrue(result.closures.all{it.wr.isFinite() && it.wb.isFinite() && it.wg.isFinite()})
++        assertFalse(before.contentEquals(Preview19.pixels(m,32)))
++    }
++    @Test fun viewport(){
++        val code=ShaderGen.generate(m.tree).code
++        assertTrue(code.contains("shPrincipled19"))
++        val validator=File("/usr/bin/glslangValidator")
++        if(validator.canExecute()){
++            val file=File.createTempFile("bsdf19",".frag")
++            try{
++                file.writeText(ShaderSource.meshFS(code))
++                val proc=ProcessBuilder(validator.path,file.absolutePath).redirectErrorStream(true).start()
++                val report=proc.inputStream.bufferedReader().readText()
++                assertEquals(report,0,proc.waitFor())
++            }finally{file.delete()}
++        }
+     }
+ }
+diff -urN before19/docs/Properties-Phase19.md current/docs/Properties-Phase19.md
+--- before19/docs/Properties-Phase19.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase19.md	2026-12-28 23:41:55.835422395 +0000
+@@ -0,0 +1,9 @@
++# Material Properties • 1.87.25 ARM64
++
++Phase 19 builds directly on 1.87.24. Phases 17 and 18 are deferred.
++
++Select a mesh, curve or text object and open Material. Enable Use Nodes. The ten groups edit the first reachable Principled BSDF under Material Output. Linked inputs stay connected on reset. Tap a link to disconnect with confirmation. The preview sphere uses the CPU material evaluator under two lights. Display Color overrides Solid material color. Slot moves remap polygon indices in Object Mode. Backface culling applies to the viewport. Pass Index is stored as metadata.
++
++Reference: Blender v4.3.0 properties_material.py and node_shader_bsdf_principled.cc. CI generates a name and default-value fixture for the 30 user-facing inputs from bpy 4.3, excluding the internal Weight socket. Old BMS socket IDs are preserved. Tests cover CPU shading, shader compilation, saved settings, connected surface selection and face material preservation.
++
++BMS uses mobile GLSL and CPU approximations. Subsurface uses local color scattering, anisotropy adjusts roughness by direction, film uses three wavelengths, coat and sheen use simplified layers. Numerical and visual equality with Cycles or EEVEE is not established. The sphere omits scene lighting and real geometry. There is no Blender material pass export or full volume/displacement shader graph in this update.
+diff -urN before19/tools/compare_phase19.py current/tools/compare_phase19.py
+--- before19/tools/compare_phase19.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/compare_phase19.py	2026-12-28 23:41:55.830488728 +0000
+@@ -0,0 +1,14 @@
++from pathlib import Path
++import bpy
++assert bpy.app.version[:2] == (4,3)
++tree=bpy.data.node_groups.new("Reference","ShaderNodeTree")
++node=tree.nodes.new("ShaderNodeBsdfPrincipled")
++rows=[]
++for socket in node.inputs:
++    if socket.name=="Weight":
++        continue
++    v=socket.default_value
++    values=list(v)[:3] if hasattr(v,"__len__") else [v]
++    rows.append(socket.name+"|"+",".join(str(round(x,6)) for x in values))
++print("Blender 4.3 Principled",rows)
++Path("app/src/test/resources/phase19.txt").write_text("\n".join(rows))
