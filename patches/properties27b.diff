@@ -1,0 +1,783 @@
+diff -urN before27b/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before27b/.github/workflows/viewport.yml	2026-12-29 11:30:57.460792427 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 12:08:43.906598674 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase27-1.87.38
++          name: BMS-Properties-Phase27-1.87.39
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before27b/app/build.gradle.kts current/app/build.gradle.kts
+--- before27b/app/build.gradle.kts	2026-12-29 11:30:57.458506945 +0000
++++ current/app/build.gradle.kts	2026-12-29 12:08:43.904342732 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 195
+-        versionName = "1.87.38-properties-phase27"
++        versionCode = 196
++        versionName = "1.87.39-properties-phase27"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before27b/app/src/main/assets/particles27.py current/app/src/main/assets/particles27.py
+--- before27b/app/src/main/assets/particles27.py	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/assets/particles27.py	2026-12-29 12:07:55.559347052 +0000
+@@ -0,0 +1,86 @@
++# Blender 4.3 Text Editor > Run Script. Adds one scene and one base emitter.
++import bpy,base64,json
++from mathutils import Matrix
++data=json.loads(base64.b64decode('__PARTICLES27__'))
++p=data['params']
++s=bpy.data.scenes.new("BMS Particles")
++s.frame_start=data['start']
++s.frame_end=data['end']
++s.render.fps=data['fps']
++s.gravity=data['gravity']
++s.frame_set(s.frame_start)
++bpy.context.window.scene=s
++m=bpy.data.meshes.new(data['name'])
++m.from_pydata(data['vertices'],[],data['faces'])
++m.update()
++ob=bpy.data.objects.new(data['name'],m)
++s.collection.objects.link(ob)
++a=data['world']
++ob.matrix_world=Matrix([a[i:i+4] for i in range(0,16,4)]).transposed()
++bpy.context.view_layer.objects.active=ob
++ob.select_set(True)
++for g in data['groups']:
++    group=ob.vertex_groups.new(name=g['name'])
++    for i,v in enumerate(g['w']):
++        if i<len(m.vertices) and v>0: group.add([i],v,'REPLACE')
++bpy.ops.object.particle_system_add()
++system=ob.particle_systems[-1]
++settings=system.settings
++hair=p['hair']>.5
++settings.type='HAIR' if hair else 'EMITTER'
++settings.emit_from='VERT' if p['source27']>.5 else 'FACE'
++settings.count=int(p['count'])
++system.seed=int(p['seed'])
++ob.show_instancer_for_render=ob.show_instancer_for_viewport=p['showEmitter']>.5
++settings.effector_weights.gravity=p['gravity']
++for prop,k in [('vertex_group_density','density27'),('vertex_group_length','length27')]:
++    i=int(p[k])-1
++    if 0<=i<len(ob.vertex_groups):setattr(system,prop,ob.vertex_groups[i].name)
++if hair:
++    settings.hair_length=p['hairLength']
++    settings.hair_step=max(4 if p['dynamic27']>.5 else 1,int(p['segments27']))
++    settings.root_radius=p['strandRadius']
++    settings.tip_radius=p['strandRadius']*p['tip27']
++    settings.radius_scale=1
++    settings.child_type=('INTERPOLATED' if p['interpolate27']>.5 else 'SIMPLE') if p['children27'] else 'NONE'
++    settings.child_percent=int(p['children27'])
++    settings.rendered_child_count=int(p['children27'])
++    settings.child_radius=p['spread27']
++    settings.clump_factor=p['clump27']
++    if p['curl27']>0:
++        settings.kink='CURL'
++        settings.kink_amplitude=p['curl27']
++        settings.kink_frequency=p['turns27']
++    system.use_hair_dynamics=p['dynamic27']>.5
++    if system.use_hair_dynamics:
++        cloth=system.cloth.settings
++        cloth.quality=int(p['quality27'])
++        cloth.mass=p['mass27']
++        cloth.bending_stiffness=5*p['bend27']
++        cloth.bending_damping=p['bendDamp27']
++        cloth.air_damping=p['air27']
++        col=system.cloth.collision_settings
++        col.use_collision=p['collide']>.5
++        col.use_self_collision=p['self27']>.5
++        col.self_distance_min=p['selfDist27']
++else:
++    settings.physics_type=['NEWTON','BOIDS','FLUID'][int(p['model27'])]
++    settings.frame_start=p['start']
++    settings.frame_end=max(p['start'],p['end'])
++    settings.lifetime=p['lifetime']
++    settings.lifetime_random=p['life27']
++    settings.size_random=p['size27']
++    settings.particle_size=p['size']
++    settings.normal_factor=p['normalVel']
++    settings.factor_random=p['randomVel']
++    settings.object_align_factor=(p['vx27'],p['vy27'],p['vz27'])
++    settings.brownian_factor=p['brown27']
++    settings.damping=p['damping']
++    if settings.physics_type=='BOIDS':
++        settings.boids.air_speed_max=p['speed27']
++        settings.boids.air_acc_max=p['accel27']
++    if settings.physics_type=='FLUID':
++        settings.fluid.stiffness=p['pressure27']
++        settings.fluid.rest_density=p['rho27']
++        settings.fluid.fluid_radius=p['range27']
++bpy.context.view_layer.update()
+diff -urN before27b/app/src/main/java/com/bms/studio/core/Cache27.kt current/app/src/main/java/com/bms/studio/core/Cache27.kt
+--- before27b/app/src/main/java/com/bms/studio/core/Cache27.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Cache27.kt	2026-12-29 12:06:59.385059935 +0000
+@@ -0,0 +1,81 @@
++package com.bms.studio.core
++import java.io.*
++import java.util.zip.*
++
++/** Portable playback snapshots. Never serialize code or arbitrary objects. */
++class Cache27(val signature:String){
++    val frames=linkedMapOf<Int,FloatArray>()
++    val ids=hashMapOf<Int,IntArray>()
++    var random=FloatArray(0)
++    companion object{
++        private const val LIMIT=16*1024*1024
++        fun signature(s:Scene,o:SceneObject,d:Modifier):String{
++            val m=o.mesh
++            return listOf(s.frameStart,s.fps,s.output6.format.fractional,s.gravity,s.substeps,o.id,m?.verts?.size,m?.faces?.size,
++                m?.verts?.hashCode(),m?.faces?.fold(1){h,a->31*h+a.contentHashCode()},
++                m?.groups?.map{it.w.contentHashCode()},d.p.toSortedMap()).toString()
++        }
++        fun key(o:SceneObject,d:Modifier)="${o.id}:${o.modifiers.indexOf(d)}"
++        fun write(s:Scene,o:SceneObject,d:Modifier):ByteArray=synchronized(s.phys){
++            val k=key(o,d);val hair=d["hair"]>.5f
++            val ps=if(hair)null else s.phys.parts[k]
++            val frames=if(hair)s.phys.hair27[k]?.frames else ps?.frames
++            require(!frames.isNullOrEmpty()){"Play or bake this system first"}
++            require(frames.size<=10000 && frames.values.sumOf{it.size.toLong()}<=8000000L){"Reduce frame range or count"}
++            val bytes=ByteArrayOutputStream()
++            DataOutputStream(GZIPOutputStream(bytes)).use{out->
++                fun floats(data:FloatArray){out.writeInt(data.size);for(v in data)out.writeFloat(v)}
++                out.writeInt(0x50433237)
++                val sig=signature(s,o,d).toByteArray()
++                require(sig.size<=2048000){"Too many guide edits"}
++                out.writeInt(sig.size);out.write(sig)
++                floats(ps?.random27?:FloatArray(0))
++                out.writeInt(frames.size)
++                for((frame,coords) in frames.toSortedMap()){
++                    out.writeInt(frame);floats(coords)
++                    val ids=ps?.alive27?.get(frame)?:IntArray(0)
++                    out.writeInt(ids.size);for(id in ids)out.writeInt(id)
++                    require(bytes.size()<=LIMIT){"Cache exceeds 16 MiB"}
++                }
++            }
++            require(bytes.size()<=LIMIT){"Cache exceeds 16 MiB"}
++            bytes.toByteArray()
++        }
++        fun read(s:Scene,o:SceneObject,d:Modifier,bytes:ByteArray):Cache27{
++            require(bytes.size<=LIMIT)
++            val count=d["count"].toInt().coerceIn(0,Physics.MAX_PARTICLES)
++            val hair=d["hair"]>.5f
++            val length=minOf(10000,count)*(1+d["segments27"].toInt().coerceIn(if(d["dynamic27"]>.5f)4 else 1,16))*3
++            val sig=signature(s,o,d)
++            val result=Cache27(sig)
++            DataInputStream(GZIPInputStream(bytes.inputStream())).use{input->
++                fun number(max:Int)=input.readInt().also{require(it in 0..max){"Invalid cache size"}}
++                require(input.readInt()==0x50433237)
++                val text=ByteArray(number(2048000));input.readFully(text)
++                require(String(text)==sig){"Cache does not match emitter or settings"}
++                var left=8000000
++                fun floats(max:Int):FloatArray{
++                    val n=number(max);left-=n;require(left>=0 && n%3==0)
++                    return FloatArray(n){input.readFloat().also{require(it.isFinite())}}
++                }
++                result.random=floats(count*3)
++                require(result.random.size==if(hair)0 else count*3)
++                val n=number(10000);require(n>0)
++                repeat(n){
++                    val frame=input.readInt()
++                    require(!result.frames.containsKey(frame))
++                    val f=floats(if(hair)length else count*3)
++                    if(hair)require(f.size==length)
++                    result.frames[frame]=f
++                    val size=number(if(hair)0 else f.size/3)
++                    if(size>0){
++                        require(size*3==f.size)
++                        result.ids[frame]=IntArray(size){number(count-1)}
++                    }
++                }
++                require(input.read()==-1)
++            }
++            return result
++        }
++    }
++}
+diff -urN before27b/app/src/main/java/com/bms/studio/core/Groom27.kt current/app/src/main/java/com/bms/studio/core/Groom27.kt
+--- before27b/app/src/main/java/com/bms/studio/core/Groom27.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Groom27.kt	2026-12-29 12:05:53.004078661 +0000
+@@ -0,0 +1,22 @@
++package com.bms.studio.core
++import kotlin.math.*
++
++object Groom27 {
++    fun edit(d:Modifier,index:Int,tool:Int,amount:Float,direction:Vec3){
++        val n=d["count"].toInt().coerceIn(0,10000)
++        val range=if(index<=0)0 until n else (index-1)..(index-1)
++        for(i in range){
++            if(i !in 0 until n)continue
++            val prefix="guide27.${i}."
++            val old=d.p[prefix+"length"]?:1f
++            when(tool){
++                0->for(k in 0..2)d.p[prefix+k]=((d.p[prefix+k]?:0f)+amount*direction[k]).coerceIn(-4f,4f)
++                1->d.p[prefix+"length"]=(old*(1-amount)).coerceAtLeast(0f)
++                2->d.p[prefix+"length"]=(old+amount).coerceAtMost(4f)
++                3->for(k in 0..2)d.p[prefix+k]=(d.p[prefix+k]?:0f)*(1-amount)
++                4->{for(k in 0..2)d.p.remove(prefix+k);d.p.remove(prefix+"length")}
++            }
++        }
++    }
++    fun bend(d:Modifier,i:Int)=Vec3(d["guide27.$i.0"],d["guide27.$i.1"],d["guide27.$i.2"])
++}
+diff -urN before27b/app/src/main/java/com/bms/studio/core/Hair27.kt current/app/src/main/java/com/bms/studio/core/Hair27.kt
+--- before27b/app/src/main/java/com/bms/studio/core/Hair27.kt	2026-12-29 11:43:15.636114262 +0000
++++ current/app/src/main/java/com/bms/studio/core/Hair27.kt	2026-12-29 12:06:59.439407533 +0000
+@@ -17,7 +17,14 @@
+     val controls=listOf(
+         PSpec("segments27","Segments",1f,1f,1f,16f,true),
+         PSpec("tip27","Tip Radius Factor",0f,.01f,0f,1f),
+-        PSpec("children27","Simple Children",0f,1f,0f,32f,true),
++        PSpec("interpolate27","Child Type",0f,1f,0f,1f,true,choices=listOf("Simple","Interpolated")),
++        PSpec("self27","Self Collision",0f,toggle=true),
++        PSpec("selfDist27","Self Distance",.01f,.001f,.0001f,.5f),
++        PSpec("selfForce27","Self Repulsion",.7f,.01f,0f,1f),
++        PSpec("iterations27","Structure Iterations",3f,1f,1f,12f,true),
++        PSpec("bendDamp27","Bending Damping",0f,.01f,0f,1f),
++        PSpec("pin27","Pin Goal Strength",0f,.01f,0f,1f),
++        PSpec("children27","Children per Guide",0f,1f,0f,32f,true),
+         PSpec("spread27","Child Radius",.02f,.001f,0f,2f),
+         PSpec("clump27","Clump",0f,.01f,-1f,1f),
+         PSpec("curl27","Curl Radius",0f,.001f,0f,1f),
+@@ -31,6 +38,17 @@
+         PSpec("field27","Field Weight",1f,.05f,0f,10f),
+         PSpec("distance27","Collision Distance",.002f,.001f,0f,1f))
+     val emitter=listOf(
++        PSpec("model27","Physics Type",0f,1f,0f,2f,true,choices=listOf("Newtonian","Boids","Fluid • SPH")),
++        PSpec("range27","Interaction Radius",.25f,.01f,.001f,100f),
++        PSpec("speed27","Max Air Speed",5f,.1f,.01f,100f),
++        PSpec("accel27","Max Acceleration",8f,.1f,.01f,100f),
++        PSpec("avoid27","Separation",4f,.1f,0f,100f),
++        PSpec("align27","Alignment",1f,.1f,0f,100f),
++        PSpec("flock27","Flock Cohesion",1f,.1f,0f,100f),
++        PSpec("rho27","Rest Density",1.5f,.1f,.01f,100f),
++        PSpec("pressure27","Fluid Stiffness",5f,.1f,0f,100f),
++        PSpec("viscosity27","Viscosity",1f,.1f,0f,100f),
++        PSpec("cohesion27","Surface Tension",.1f,.01f,0f,10f),
+         PSpec("life27","Lifetime Randomness",0f,.01f,0f,1f),
+         PSpec("size27","Size Randomness",0f,.01f,0f,1f),
+         PSpec("angle27","Phase Randomness",0f,.01f,0f,1f),
+@@ -66,7 +84,7 @@
+         val out=if(d["showEmitter"]>.5f)m.copy() else Mesh()
+         if(total<=0 || count==0)return out
+         val random=Random(d["seed"].toLong())
+-        val guides=Array(count){
++        val guides=Array(count){guideId->
+             val q=random.nextDouble()*total
+             val hit=weights.binarySearch(q)
+             val i=(if(hit<0)-hit-1 else hit).coerceIn(weights.indices)
+@@ -82,20 +100,30 @@
+                 n=u.cross(v).normalized();e=u.normalized()
+                 scale=if(lengths==null)1f else length(a)*(1-x)+length(b)*x*(1-y)+length(c)*x*y
+             }
+-            Guide(root,n,e,d["hairLength"]*scale*(1f-random.nextFloat()*d["variation"]))
++            Guide(root,n,e,d["hairLength"]*scale*(1f-random.nextFloat()*d["variation"])*(d.p["guide27.$guideId.length"]?:1f))
++        }
++        val bends=Array(count){Groom27.bend(d,it)}
++        val rest=Array(count*stride){i->
++            val g=guides[i/stride];val t=(i%stride).toFloat()/segments
++            g.root+g.normal*(g.length*(i%stride)/segments)+bends[i/stride]*(g.length*t*t)
+         }
+-        val rest=Array(count*stride){i->val g=guides[i/stride];g.root+g.normal*(g.length*(i%stride)/segments)}
+         val obj=s?.byId(id)
+         val path=if(dynamic && s!=null && obj!=null)solve(s,obj,d,guides,rest,stride,m) else rest
++        val radiusSearch=max(d["spread27"]*6f,.01f)
++        val grid=if(children>0 && d["interpolate27"]>.5f)Neighbors27(Array(count){guides[it].root},radiusSearch) else null
+         val style=Random(d["seed"].toLong()+991L)
+         val radius=d["strandRadius"]
+         val tip=d["tip27"]
+         for((i,g) in guides.withIndex()){
+             if(g.length<1e-7f)continue
+             val side=g.normal.cross(g.axis)
++            val nearby=ArrayList<Int>()
++            grid?.visit(i){idx,_->if(g.normal.dot(guides[idx].normal)>.5f)nearby.add(idx)}
+             for(child in 0..children){
+                 val phi=style.nextFloat()*6.283185f
+                 val shift=if(child==0)Vec3.ZERO else (g.axis*cos(phi)+side*sin(phi))*(sqrt(style.nextFloat())*d["spread27"])
++                val other=if(child>0 && nearby.isNotEmpty())nearby.minByOrNull{val v=guides[it].root-g.root-shift;v.dot(v)} else null
++                val blend=if(other==null)0f else style.nextFloat()
+                 val base=out.verts.size
+                 var axis=g.axis
+                 for(k in 0..segments){
+@@ -107,7 +135,9 @@
+                     val angle=t*d["turns27"]*6.283185f
+                     val curl=(g.axis*(cos(angle)-1f)+side*sin(angle))*d["curl27"]
+                     val rough=(g.axis*(style.nextFloat()-.5f)+side*(style.nextFloat()-.5f))*(d["rough27"]*t)
+-                    val point=path[j]+shift*(1f-t*d["clump27"])+curl+rough
++                    val amount=1f-t*d["clump27"]
++                    val point=if(other!=null)path[j]+(path[other*stride+k]-path[j])*(blend*amount)+curl+rough
++                        else path[j]+shift*amount+curl+rough
+                     val end=k==segments && tip==0f
+                     if(end)out.verts.add(point)
+                     else for(l in 0..2){
+@@ -135,6 +165,9 @@
+         val target=max(s.frame,s.frameStart)
+         val world=Array(rest.size){M4.transformPoint(w,rest[it])}
+         fun local(p:Vec3)=M4.transformPoint(inv,p)
++        s.phys.disk27[key]?.takeIf{it.signature==Cache27.signature(s,obj,d)}?.frames?.get(target)?.let{a->
++            return@synchronized Array(rest.size){i->local(Vec3(a[3*i],a[3*i+1],a[3*i+2]))}
++        }
+         var state=s.phys.hair27[key]?.takeIf{it.signature==sig}
+         state?.frames?.get(target)?.let{a->return@synchronized Array(rest.size){i->local(Vec3(a[3*i],a[3*i+1],a[3*i+2]))}}
+         if(state==null || state.frame>target){
+@@ -149,6 +182,9 @@
+         val stiffness=d["bend27"].coerceIn(0f,1f)
+         val damp=(1f-d["air27"].coerceIn(0f,1f)).pow(1f/quality)
+         val force=d["field27"]/max(.01f,d["mass27"])
++        val iterations=d["iterations27"].toInt().coerceIn(1,12)
++        val bendingDamp=d["bendDamp27"]
++        val pin=d["pin27"]
+         val p=st.pos;val last=st.previous
+         while(st.frame<target){
+             val fields=Effectors.collect(s,st.frame+1).filter{it.ob.id!=obj.id && it.pd.affectParticles}
+@@ -161,10 +197,12 @@
+                         val j=b+k
+                         val old=p[j];val v=old-last[j]
+                         val ef=if(fields.isEmpty())Vec3.ZERO else Effectors.force(s,fields,old,v/dt,obj.id,Effectors.Target.PARTICLE)*force
+-                        p[j]=old+v*damp+(gravity+ef)*(dt*dt)
++                        val relative=if(k>1)v-(p[j-1]-last[j-1]) else v-delta
++                        p[j]=old+(v-relative*bendingDamp)*damp+(gravity+ef)*(dt*dt)
++                        if(pin>0f)p[j]=p[j]+(world[j]-p[j])*(pin/(k*k))
+                         last[j]=old
+                     }
+-                    repeat(3){
++                    repeat(iterations){
+                         for(k in 1 until stride){
+                             val j=b+k
+                             val desired=world[j]-world[j-1]
+@@ -180,6 +218,15 @@
+                         }
+                     }
+                 }
++                if(d["self27"]>.5f){
++                    Neighbors27.repel(p,stride,d["selfDist27"],d["selfForce27"])
++                    for(i in guides.indices)for(k in 1 until stride){
++                        val j=i*stride+k
++                        val len=(world[j]-world[j-1]).length()
++                        p[j]=p[j-1]+(p[j]-p[j-1]).normalized()*len
++                        for(c in cols)c.pushOut(p[j],radius)?.let{p[j]=it.first}
++                    }
++                }
+             }
+             st.frame++
+             st.save()
+diff -urN before27b/app/src/main/java/com/bms/studio/core/Neighbors27.kt current/app/src/main/java/com/bms/studio/core/Neighbors27.kt
+--- before27b/app/src/main/java/com/bms/studio/core/Neighbors27.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Neighbors27.kt	2026-12-29 12:05:53.002728399 +0000
+@@ -0,0 +1,85 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++import kotlin.math.*
++
++/** One spatial index per substep. Limit neighbours for coincident emitter roots. */
++internal class Neighbors27(val positions:Array<Vec3>,val radius:Float,include:(Int)->Boolean={true}){
++    private val heads=HashMap<Long,Int>()
++    private val next=IntArray(positions.size)
++    private fun cell(f:Float)=floor(f/radius).toInt()
++    private fun key(x:Int,y:Int,z:Int)=((x.toLong() and 2097151) shl 42) or
++        ((y.toLong() and 2097151) shl 21) or (z.toLong() and 2097151)
++    init{
++        for(i in positions.indices)if(include(i)){
++            val a=positions[i]
++            next[i]=heads.put(key(cell(a.x),cell(a.y),cell(a.z)),i)?:-1
++        }
++    }
++    fun visit(i:Int,accept:(Int,Float)->Unit){
++        val p=positions[i]
++        val x=cell(p.x);val y=cell(p.y);val z=cell(p.z)
++        var budget=192
++        for(a in x-1..x+1)for(b in y-1..y+1)for(c in z-1..z+1){
++            var j=heads[key(a,b,c)]?:continue
++            while(j>=0){
++                if(--budget<0)return
++                if(i!=j){
++                    val v=positions[j]-p
++                    val q=v.dot(v)
++                    if(q<radius*radius)accept(j,sqrt(q))
++                }
++                j=next[j]
++            }
++        }
++    }
++    companion object{
++        fun repel(p:Array<Vec3>,stride:Int,distance:Float,strength:Float){
++            if(distance<=0f || strength<=0f)return
++            val grid=Neighbors27(p,distance)
++            for(i in p.indices)grid.visit(i){j,len->
++                if(i<j && i/stride!=j/stride){
++                    val a=i%stride!=0;val b=j%stride!=0
++                    val dir=if(len>1e-7f)(p[i]-p[j])/len else Vec3.axis((i+j)%3)
++                    val push=dir*((distance-len)*strength*(if(a && b).5f else 1f))
++                    if(a)p[i]=p[i]+push
++                    if(b)p[j]=p[j]-push
++                }
++            }
++        }
++        fun forces(st:PartState,d:Modifier):Array<Vec3>?{
++            val mode=d["model27"].toInt()
++            if(mode==0)return null
++            val p=Array(st.born.size){i->Vec3(st.pos[3*i],st.pos[3*i+1],st.pos[3*i+2])}
++            val v=Array(p.size){i->Vec3(st.vel[3*i],st.vel[3*i+1],st.vel[3*i+2])}
++            val h=d["range27"].coerceIn(.001f,100f)
++            fun live(i:Int)=st.born[i] && !st.dead[i]
++            val grid=Neighbors27(p,h){live(it)}
++            val rho=FloatArray(p.size){1f}
++            if(mode==2)for(i in p.indices)if(live(i))grid.visit(i){_,r->
++                val a=1f-r*r/(h*h);rho[i]+=a*a*a
++            }
++            val rest=d["rho27"].coerceAtLeast(.01f)
++            val pressure=FloatArray(p.size){d["pressure27"]*max(0f,rho[it]-rest)}
++            return Array(p.size){i->
++                if(!live(i))return@Array Vec3.ZERO
++                var force=Vec3.ZERO;var align=Vec3.ZERO;var center=Vec3.ZERO;var n=0
++                grid.visit(i){j,r->
++                    val delta=p[i]-p[j]
++                    val dir=if(r>1e-6f)delta/r else Vec3.axis((i+j)%3)*(if(i<j)1f else -1f)
++                    val q=1-r/h
++                    if(mode==1){
++                        force=force+dir*(d["avoid27"]*q*q)
++                        align=align+v[j]-v[i];center=center-delta;n++
++                    }else{
++                        val gradient=(pressure[i]/(rho[i]*rho[i])+pressure[j]/(rho[j]*rho[j]))*q*q/h
++                        force=force+dir*gradient+(v[j]-v[i])*(d["viscosity27"]*q/(rho[j]*rho[i]))-dir*(d["cohesion27"]*q*(1-q))
++                    }
++                }
++                if(n>0)force=force+(align*d["align27"]+center*d["flock27"])/n.toFloat()
++                val cap=if(mode==1)d["accel27"] else 1000f
++                val speed=force.length()
++                if(speed>cap && speed>0f)force*(cap/speed) else force
++            }
++        }
++    }
++}
+diff -urN before27b/app/src/main/java/com/bms/studio/core/ParticleExport27.kt current/app/src/main/java/com/bms/studio/core/ParticleExport27.kt
+--- before27b/app/src/main/java/com/bms/studio/core/ParticleExport27.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/ParticleExport27.kt	2026-12-29 12:07:55.556800384 +0000
+@@ -0,0 +1,18 @@
++package com.bms.studio.core
++import org.json.JSONObject
++import org.json.JSONArray
++
++object ParticleExport27 {
++    fun script(scene:Scene,o:SceneObject,d:Modifier,template:String):ByteArray{
++        val mesh=requireNotNull(o.mesh)
++        fun arr(a:FloatArray)=JSONArray().also{j->a.forEach{j.put(it.toDouble())}}
++        val data=JSONObject().put("name",o.name).put("world",arr(scene.worldMatrix(o)))
++            .put("fps",scene.fps).put("start",scene.frameStart).put("end",scene.frameEnd)
++            .put("gravity",arr(floatArrayOf(scene.gravity.x,scene.gravity.y,scene.gravity.z)))
++            .put("vertices",JSONArray().also{j->mesh.verts.forEach{j.put(arr(floatArrayOf(it.x,it.y,it.z)))}})
++            .put("faces",JSONArray().also{j->mesh.faces.forEach{f->j.put(JSONArray().also{a->f.forEach{a.put(it)}})}})
++            .put("groups",JSONArray().also{j->mesh.groups.forEach{g->j.put(JSONObject().put("name",g.name).put("w",arr(g.w)))}})
++            .put("params",JSONObject().also{j->d.p.forEach{(key,value)->j.put(key,value.toDouble())}})
++        return template.replace("__PARTICLES27__",ImageLib.b64(data.toString().toByteArray())).toByteArray()
++    }
++}
+diff -urN before27b/app/src/main/java/com/bms/studio/core/Physics.kt current/app/src/main/java/com/bms/studio/core/Physics.kt
+--- before27b/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-29 11:43:15.633661152 +0000
++++ current/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-29 12:06:59.438475656 +0000
+@@ -48,11 +48,12 @@
+     val rbFrames = HashMap<Int, HashMap<Long, Vec3>>()   // displacement per active body per frame
+     val rbPos = HashMap<Long, Vec3>(); val rbVel = HashMap<Long, Vec3>(); var rbLast = Int.MIN_VALUE
+     val cloth = HashMap<String, ClothState>()
++    val disk27=HashMap<String,Cache27>()
+     val hair27=HashMap<String,HairState27>()
+     val parts = HashMap<String, PartState>()
+     /** Phase 14: Bullet world + per-frame transforms. */
+     val rbNative = NativeRBState()
+-    fun clear() { baked = false; rbKey = ""; rbFrames.clear(); rbPos.clear(); rbVel.clear(); rbLast = Int.MIN_VALUE; cloth.clear(); parts.clear();hair27.clear()
++    fun clear() { baked = false; rbKey = ""; rbFrames.clear(); rbPos.clear(); rbVel.clear(); rbLast = Int.MIN_VALUE; cloth.clear(); parts.clear();hair27.clear();disk27.clear()
+         synchronized(this) { rbNative.free(); rbNative.frames.clear(); rbNative.key = "" } }
+     fun frameCount(): Int = maxOf(hair27.values.maxOfOrNull{it.frames.size}?:0,rbFrames.size, rbNative.frames.size, cloth.values.maxOfOrNull { it.frames.size } ?: 0, parts.values.maxOfOrNull { it.frames.size } ?: 0)
+ }
+@@ -243,7 +244,8 @@
+         val key = "${me.id}:$idx"
+         val sig = "" + m.verts.size + ":" + m.faces.size + ":" + m.version + md.p.toString() + w.contentToString() + s.gravity + s.substeps + s.frameStart + s.fps + colliderKey(s, me.id)
+         val f = s.frame
+-        val pos: FloatArray = synchronized(cache) {
++        val disk=synchronized(cache){cache.disk27[key]}?.takeIf{it.signature==Cache27.signature(s,me,md) && it.frames.containsKey(f)}
++        val pos: FloatArray = disk?.frames?.get(f)?:synchronized(cache) {
+             var st = cache.parts[key]
+             if (st == null || (st.key != sig && !cache.baked)) { st = PartState(sig); initParticles(st, m, w, md, count); cache.parts[key] = st }
+             st.frames[f]?.let { return@synchronized it }
+@@ -269,14 +271,15 @@
+         val pc = pos.size / 3
+         if (pc.toLong() * proto.faces.size > ModStack.FACE_LIMIT) { md.lastError = "Too many particle faces for display — lower Count or use a simpler object"; return out }
+         val state27=cache.parts[key]
+-        val ids27=state27?.alive27?.get(f)
++        val ids27=disk?.ids?.get(f)?:state27?.alive27?.get(f)
++        val randomState=disk?.random?:state27?.random27
+         val invScale = Vec3(1f / max(1e-6f, Vec3(w[0], w[1], w[2]).length()), 1f / max(1e-6f, Vec3(w[4], w[5], w[6]).length()), 1f / max(1e-6f, Vec3(w[8], w[9], w[10]).length()))
+         for (i in 0 until pc) {
+             val c = M4.transformPoint(inv, Vec3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])); val base = out.verts.size
+             val index=ids27?.getOrNull(i)?:i
+-            val scale=sz*(1f-md["size27"]*(state27?.random27?.getOrNull(index*3+1)?:0f))
++            val scale=sz*(1f-md["size27"]*(randomState?.getOrNull(index*3+1)?:0f))
+             val birth=md["start"]+max(0f,md["end"]-md["start"])*index/max(1,count-1)
+-            val angle=(state27?.random27?.getOrNull(index*3+2)?:0f)*6.283185f*md["angle27"]+md["spin27"]*(f-birth)/max(1,s.fps)
++            val angle=(randomState?.getOrNull(index*3+2)?:0f)*6.283185f*md["angle27"]+md["spin27"]*(f-birth)/max(1,s.fps)
+             val cs=cos(angle);val sn=sin(angle)
+             for(v in proto.verts)out.verts.add(c+Vec3(cs*v.x-sn*v.y,sn*v.x+cs*v.y,v.z).mul(invScale)*scale)
+             for (fc in proto.faces) out.faces.add(IntArray(fc.size) { fc[it] + base })
+@@ -334,13 +337,23 @@
+             if (!st.born[i]) { val bt = if (n <= 1) start else start + (end - start) * i / (n - 1).toFloat(); if (t < bt) continue
+                 st.born[i] = true; st.age[i] = 0f
+                 for (k in 0..2) { st.pos[i * 3 + k] = st.spawnPos[i * 3 + k]; st.vel[i * 3 + k] = st.spawnNrm[i * 3 + k] * nv + st.rv[i * 3 + k] * rv + axis[k] } }
++        }
++        val interact=Neighbors27.forces(st,md)
++        for(i in 0 until n){
++            if(!st.born[i] || st.dead[i])continue
+             st.age[i] += dt; if (st.age[i] > life*(1f-lifetime*st.random27[i*3])) { st.dead[i] = true; continue }
+             val ef = if (effs.isEmpty()) Vec3.ZERO else Effectors.force(s, effs, Vec3(st.pos[i * 3], st.pos[i * 3 + 1], st.pos[i * 3 + 2]),
+                 Vec3(st.vel[i * 3], st.vel[i * 3 + 1], st.vel[i * 3 + 2]), selfId, Effectors.Target.PARTICLE, md.p["charge"] ?: 0f)
+             val loss=if(resistance==0f)1f else 1f/(1f+dt*resistance*Vec3(st.vel[i*3],st.vel[i*3+1],st.vel[i*3+2]).length())
+             for (k in 0..2) {
+                 val noise=if(brown==null)0f else random*(brown.nextFloat()*2f-1f)
+-                st.vel[i * 3 + k] = (st.vel[i * 3 + k] + (g[k] + ef[k]+noise) * dt) * (1f - drag * dt)*loss; st.pos[i * 3 + k] += st.vel[i * 3 + k] * dt }
++                st.vel[i * 3 + k] = (st.vel[i * 3 + k] + (g[k]+ef[k]+noise+(interact?.get(i)?.get(k)?:0f))*dt)*(1f-drag*dt)*loss
++            }
++            if(md["model27"]==1f){
++                val speed=Vec3(st.vel[3*i],st.vel[3*i+1],st.vel[3*i+2]).length()
++                if(speed>md["speed27"])for(k in 0..2)st.vel[3*i+k]*=md["speed27"]/speed
++            }
++            for(k in 0..2)st.pos[3*i+k]+=st.vel[3*i+k]*dt
+             if (bounceOn) for (c in cols) { val p = Vec3(st.pos[i * 3], st.pos[i * 3 + 1], st.pos[i * 3 + 2]); val (np, nn) = c.pushOut(p, 0f) ?: continue
+                 if(md["kill27"]>.5f){st.dead[i]=true;break}
+                 st.pos[i * 3] = np.x; st.pos[i * 3 + 1] = np.y; st.pos[i * 3 + 2] = np.z
+@@ -351,7 +364,7 @@
+     private fun snapshot(st: PartState): FloatArray { var c = 0; for (i in st.born.indices) if (st.born[i] && !st.dead[i]) c++
+         val a = FloatArray(c * 3); var j = 0; for (i in st.born.indices) if (st.born[i] && !st.dead[i]) { a[j++] = st.pos[i * 3]; a[j++] = st.pos[i * 3 + 1]; a[j++] = st.pos[i * 3 + 2] }; return a }
+     /** Number of live particles of an emitter modifier at the last evaluated frame (for the UI). */
+-    fun liveCount(s: Scene, o: SceneObject, md: Modifier): Int = synchronized(s.phys) { s.phys.parts["${o.id}:${o.modifiers.indexOf(md)}"]?.frames?.get(s.frame)?.size?.div(3) ?: 0 }
++    fun liveCount(s: Scene, o: SceneObject, md: Modifier): Int = synchronized(s.phys) { s.phys.disk27[Cache27.key(o,md)]?.frames?.get(s.frame)?.size?.div(3)?:s.phys.parts["${o.id}:${o.modifiers.indexOf(md)}"]?.frames?.get(s.frame)?.size?.div(3) ?: 0 }
+ 
+     /** Modifier cache-key part: simulation modifiers depend on the frame and on other objects. */
+     fun depKey(s: Scene?, selfId: Long): String = if (s == null) "" else "f" + s.frame + "b" + s.phys.baked + colliderKey(s, selfId) + s.gravity + s.substeps + fieldKey(s)
+diff -urN before27b/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before27b/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 11:30:57.450408158 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 12:07:55.611954465 +0000
+@@ -490,7 +490,7 @@
+             "Collection" to listOf("Collection","Instance Offset","Indirect Only","Parent","Custom Properties","Select Hierarchy","Link Selected Here", "Visibility", "Exclude", "Holdout", "Objects", "Collection", "Select Members", "Name", "Visible", "Show in Renders"),
+             "Object" to listOf("Object","Motion Paths","Delta Transform","Ray Visibility","Axes","Parent Bone","Rotation Mode","Instancing","Transform Locks","Bounds","In Front","Custom Properties","Driver","Keyframe", "Location", "Rotation", "Scale", "Transform", "Parent", "Delta", "Visibility", "Instancing", "Object", "Name", "Transform", "Location", "Rotation", "Scale", "Dimensions ", "◆ Insert / Replace Keyframe…", "Relations", "Collection", "Visibility", "Show in Viewports", "Show in Renders", "Selectable", "Viewport Display", "Wireframe", "Animation", "Delete Keyframe at Current Frame"),
+             "Modifiers" to listOf("Modifiers", "Subdivision", "Bevel", "Mirror", "Array", "Solidify", "Boolean", "Decimate", "Remesh", "Wave", "Build", "Mask", "Shrinkwrap", "Geometry Nodes", "Hook", "Laplacian Smooth", "Corrective Smooth"),
+-            "Particles" to listOf("Hair Dynamics","Bending Stiffness","Simple Children","Clump","Curl","Brownian","Drag","Emit From","Density Group","Length Group","Collision Distance","Cache","Particles", "Emitter", "Count", "Lifetime", "Velocity", "Seed", "Gravity", "Hair"),
++            "Particles" to listOf("Boids","Particle Fluid","Self Collision","Interpolated","Particle Edit","Disk Cache","SPH","Hair Dynamics","Bending Stiffness","Simple Children","Clump","Curl","Brownian","Drag","Emit From","Density Group","Length Group","Collision Distance","Cache","Particles", "Emitter", "Count", "Lifetime", "Velocity", "Seed", "Gravity", "Hair"),
+             "Physics" to listOf("Physics", "Rigid Body", "Cloth", "Collision", "Force Field", "Wind", "Vortex", "Turbulence", "Drag", "Mass", "Friction", "Bounciness", "Bake"),
+             "Constraints" to listOf("Constraints", "Track To", "Copy Location", "Copy Rotation", "Copy Scale", "Limit", "IK", "Child Of", "Damped Track", "Influence"),
+             "Data" to listOf("Data", "Bone Collections", "Vertex Groups", "Shape Keys", "UV Maps", "Normals", "Camera", "Focal Length", "DOF", "Light", "Power", "Curve", "Text", "Font", "Extrude", "Bevel", "Armature", "Mesh", "Shade Smooth", "Lens", "Type", "Focal Length", "Ortho Scale", "Sensor Width", "Clip Start", "Clip End", "◆ Keyframe Focal Length", "Depth of Field", "Focus Distance", "F-Stop", "Focus Object", "Light", "Radius / Size", "◆ Keyframe Power", "Spot Size", "Spot Blend", "Area Shape", "Area Size Y", "Sun Angle", "Cast Shadows", "Shape", "Resolution U", "Fill closed splines (2D)", "Geometry", "Extrude", "Bevel Depth", "Bevel Resolution", "Fill Caps", "Text", "Edit Text · Tab", "3D Text Studio…", "Body", "Font", "Family", "Reset Style Fonts", "Paragraph", "Reset Spacing", "Align X", "Align Y", "Character Spacing", "Word Spacing", "Line Spacing", "Offset X", "Offset Y", "Transform", "Size", "Shear", "Text on Curve", "Curve", "Spline", "Reverse Direction", "Path Offset %", "Clear Path", "Deform", "Add Bend", "Add Twist", "Modifiers…", "Convert", "Mesh · Keep Original", "Convert to Mesh…", "Font Style", "Small Caps (whole text)", "Small Caps Scale", "Underline (whole text)", "Underline Position", "Underline Thickness", "Text Box", "Width", "Height", "Overflow", "Fill Mode", "Offset", "Profile Exponent", "Reset Geometry", "Skeleton", "Display As", "In Front", "Show Names", "Bone properties…"),
+@@ -3794,6 +3794,10 @@
+                         val strand=sp.key in listOf("hairLength","strandRadius","variation","length27") || sp in Hair27.controls
+                         if(hair && !strand && sp.key !in listOf("hair","count","seed","showEmitter","gravity","collide","source27","density27"))continue
+                         if(!hair && strand)continue
++                        val model=md["model27"].toInt()
++                        if(model!=1 && sp.key in listOf("speed27","accel27","avoid27","align27","flock27"))continue
++                        if(model!=2 && sp.key in listOf("rho27","pressure27","viscosity27","cohesion27"))continue
++                        if(model==0 && sp.key=="range27")continue
+                         if(sp.key=="density27" || sp.key=="length27"){
+                             val groups=a.mesh?.groups?:emptyList<VGroup>()
+                             choice(box,sp.label,listOf("(none)")+groups.map{it.name},{md[sp.key].toInt().coerceIn(0,groups.size)}){
+@@ -4933,6 +4937,57 @@
+         if (list.isEmpty()) { label(content, "Choose Emitter or Hair in Type after adding a system."); return }
+         for (md in list) section(md.name) { p ->
+             if(md["hair"]<.5f)label(p, "Live particles at frame ${ed.scene.frame}: ${Physics.liveCount(ed.scene, a, md)}", T.TEXT)
++            if(md["hair"]>.5f){
++                button(p,"Particle Edit • Hair Guides…"){
++                    Dialogs.number(context,"Guide number (0 = all)",0f,true){guide->
++                        if(guide<0 || guide>minOf(10000f,md["count"]))toast("Choose an existing guide")
++                        else Dialogs.choice(context,"Particle Edit",listOf("Comb +X","Comb −X","Comb +Y","Comb −Y","Comb +Z","Comb −Z","Cut","Grow","Straighten","Reset")){tool->
++                            fun apply27(amount:Float){
++                                ed.pushUndo("Hair Guide Edit")
++                                val dir=Vec3.axis((tool/2)%3)*(if(tool%2==0)1f else -1f)
++                                Groom27.edit(md,guide.roundToInt(),maxOf(0,tool-5),amount.coerceIn(0f,1f),dir)
++                                ed.scene.phys.clear();a.invalidateEval();builtKey="";ed.changed("scene");refresh()
++                            }
++                            if(tool==9)apply27(1f) else Dialogs.number(context,"Strength (0 to 1)",.25f,false){if(it.isFinite())apply27(it)}
++                        }
++                    }
++                }
++                label(p,"Comb uses local axes. Guide numbers follow the seed. Changing distribution moves edited guides.")
++            }
++            val owner=ed.scene
++            val key27=Cache27.key(a,md)
++            if(md["hair"]<.5f || md["dynamic27"]>.5f){
++                val saved=synchronized(owner.phys){owner.phys.disk27[key27]}
++                if(saved!=null)label(p,"Disk playback · "+saved.frames.size+" frames")
++                button(p,"Save Disk Cache…"){
++                    Thread{
++                        val r=runCatching{Cache27.write(owner,a,md)}
++                        post{r.onSuccess{onFile15?.invoke("Particles.bmspc",it,{})}.onFailure{toast(it.message?:"Cache write failed")}}
++                    }.start()
++                }
++                button(p,"Load Disk Cache…"){
++                    onFile15?.invoke("Particles.bmspc",null){data->
++                        Thread{
++                            val r=runCatching{Cache27.read(owner,a,md,data)}
++                            post{r.onSuccess{cache->
++                                if(ed.scene===owner && key27==Cache27.key(a,md)){
++                                    synchronized(owner.phys){owner.phys.disk27[key27]=cache}
++                                    a.invalidateEval();builtKey="";ed.changed("scene");refresh()
++                                }
++                            }.onFailure{toast(it.message?:"Invalid cache")}}
++                        }.start()
++                    }
++                }
++            }
++            button(p,"Export System • Blender 4.3…"){
++                Thread{
++                    val r=runCatching{
++                        val template=context.assets.open("particles27.py").bufferedReader().use{it.readText()}
++                        synchronized(ed){ParticleExport27.script(owner,a,md,template)}
++                    }
++                    post{r.onSuccess{onFile15?.invoke("BMS_Particles.py",it,{})}.onFailure{toast(it.message?:"Export failed")}}
++                }.start()
++            }
+             specUI(p, md, a); md.lastError?.let { label(p, it, 0xFFE06060.toInt()) }
+             button(p, "Convert to Mesh (Apply)") { ed.applyModifier(a, a.modifiers.indexOf(md))?.let { toast(it) }; builtKey = ""; refresh() }
+             button(p, "Remove") { ed.removeModifier(a, a.modifiers.indexOf(md)); ed.scene.phys.clear(); builtKey = ""; refresh() }
+@@ -4940,7 +4995,7 @@
+         section("Cache • Particle Systems"){p->
+             val phys=ed.scene.phys
+             label(p,"Scene cache · "+phys.frameCount()+" frames · "+if(phys.baked)"Baked" else "Live")
+-            label(p,"Hair Dynamics pins roots and uses at least 4 segments. Add a Wind field, then play from the start. Bake is held in memory.")
++            label(p,"Hair Dynamics pins roots and uses at least 4 segments. Add a Wind field, then play from the start. Save Disk Cache after baking. Load the file on the same system to replay the saved frames.")
+             if(phys.baked)button(p,"Free All Bakes"){ed.freeBake();builtKey="";refresh()}
+             else button(p,"Bake All Dynamics"){
+                 ed.bakePhysics({i,total->if(i%10==0)post{title.text="Baking $i / $total"}}){msg->toast(msg);builtKey="";refresh()}
+diff -urN before27b/app/src/test/java/com/bms/studio/core/ParticleExtra27Test.kt current/app/src/test/java/com/bms/studio/core/ParticleExtra27Test.kt
+--- before27b/app/src/test/java/com/bms/studio/core/ParticleExtra27Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/ParticleExtra27Test.kt	2026-12-29 12:08:43.908333058 +0000
+@@ -0,0 +1,98 @@
++package com.bms.studio.core
++import org.junit.Assert.*
++import org.junit.Test
++import java.io.File
++
++class ParticleExtra27Test{
++    private fun fixture():Triple<Scene,SceneObject,Modifier>{
++        val s=Scene.defaultScene();val obj=s.objects.first()
++        obj.mesh=Mesh.plane()
++        val d=Modifier(ModType.PARTICLES)
++        obj.modifiers.add(d)
++        d.p.putAll(mapOf("count" to 8f,"showEmitter" to 0f,"segments27" to 4f,"end" to 1f,"variation" to 0f))
++        return Triple(s,obj,d)
++    }
++    @Test fun contact(){
++        val p=arrayOf(Vec3.ZERO,Vec3.Z,Vec3.ZERO,Vec3.Z)
++        Neighbors27.repel(p,2,.05f,1f)
++        assertEquals(Vec3.ZERO,p[0]);assertEquals(Vec3.ZERO,p[2])
++        assertEquals(.05f,(p[1]-p[3]).length(),.00001f)
++    }
++    @Test fun forces(){
++        val d=fixture().third
++        val st=PartState("pair")
++        st.pos=floatArrayOf(0f,0f,0f,.01f,0f,0f)
++        st.vel=FloatArray(6);st.born=booleanArrayOf(true,true);st.dead=BooleanArray(2)
++        assertNull(Neighbors27.forces(st,d))
++        for(mode in 1..2){
++            d.p["model27"]=mode.toFloat()
++            val f=Neighbors27.forces(st,d)!!
++            assertTrue(f[0].x<0f);assertEquals(-f[1].x,f[0].x,.0001f)
++        }
++    }
++    @Test fun groom(){
++        val (s,o,d)=fixture()
++        d.p["hair"]=1f
++        val original=Hair27.make(o.mesh!!,d,s,o.id)
++        Groom27.edit(d,1,0,.5f,Vec3.X)
++        val edited=Hair27.make(o.mesh!!,d,s,o.id)
++        assertTrue(edited.verts[12].x>original.verts[12].x)
++        assertEquals(original.verts[25],edited.verts[25])
++        val copy=ProjectIO.sceneFromJson(ProjectIO.sceneToJson(s))
++        assertEquals(.5f,Groom27.bend(copy.objects.first().modifiers.first(),0).x,0f)
++        Groom27.edit(d,1,4,1f,Vec3.X)
++        assertEquals(original.verts,Hair27.make(o.mesh!!,d,s,o.id).verts)
++        d.p["children27"]=2f;d.p["spread27"]=1f
++        val simple=Hair27.make(o.mesh!!,d,s,o.id)
++        d.p["interpolate27"]=1f
++        val interp=Hair27.make(o.mesh!!,d,s,o.id)
++        assertEquals(simple.faces.size,interp.faces.size);assertNotEquals(simple.verts,interp.verts)
++    }
++    @Test fun hairCache(){
++        val (s,o,d)=fixture()
++        d.p.putAll(mapOf("hair" to 1f,"dynamic27" to 1f,"self27" to 1f))
++        s.frame=4
++        val a=Hair27.make(o.mesh!!,d,s,o.id)
++        val bytes=Cache27.write(s,o,d)
++        s.phys.clear()
++        val decoded=Cache27.read(s,o,d,bytes)
++        assertEquals(4,decoded.frames.size)
++        s.phys.disk27[Cache27.key(o,d)]=decoded
++        assertEquals(a.verts,Hair27.make(o.mesh!!,d,s,o.id).verts)
++        assertTrue(s.phys.hair27.isEmpty())
++        assertTrue(runCatching{Cache27.read(s,o,d,bytes.copyOf(bytes.size/2))}.isFailure)
++        d.p["seed"]=45f
++        assertTrue(runCatching{Cache27.read(s,o,d,bytes)}.isFailure)
++    }
++    @Test fun particles(){
++        val (s,o,d)=fixture()
++        val previous=GeoContext.sceneProvider
++        try{
++            GeoContext.sceneProvider={s}
++            GeoContext.with(o.id){
++                for(mode in 1..2){
++                    s.phys.clear();s.frame=5
++                    d.p["model27"]=mode.toFloat();d.p["size27"]=.3f
++                    val mesh=Physics.particles(o.mesh!!.copy(),d)
++                    assertTrue(mesh.verts.isNotEmpty() && mesh.verts.all{it.length().isFinite()})
++                    val saved=Cache27.write(s,o,d)
++                    s.phys.clear()
++                    s.phys.disk27[Cache27.key(o,d)]=Cache27.read(s,o,d,saved)
++                    assertEquals(mesh.verts,Physics.particles(o.mesh!!.copy(),d).verts)
++                }
++            }
++        }finally{GeoContext.sceneProvider=previous}
++    }
++    @Test fun blenderScripts(){
++        val (s,o,d)=fixture()
++        val dir=File("build/phase27");dir.mkdirs()
++        val template=File("src/main/assets/particles27.py").readText()
++        for(i in 0..3){
++            d.p["model27"]=(i%3).toFloat()
++            if(i==3)d.p.putAll(mapOf("hair" to 1f,"dynamic27" to 1f,"children27" to 2f,"interpolate27" to 1f,"self27" to 1f))
++            val data=ParticleExport27.script(s,o,d,template)
++            assertFalse(String(data).contains("__PARTICLES27__"))
++            File(dir,"system$i.py").writeBytes(data)
++        }
++    }
++}
+diff -urN before27b/docs/Properties-Phase27.md current/docs/Properties-Phase27.md
+--- before27b/docs/Properties-Phase27.md	2026-12-29 11:30:57.465624909 +0000
++++ current/docs/Properties-Phase27.md	2026-12-29 12:08:43.915460172 +0000
+@@ -1,5 +1,8 @@
+-# Particle System and Hair Dynamics • 1.87.38
++# Particle System and Hair Dynamics • 1.87.39
+ Select a mesh, open Particles and add a system. The default remains Emitter. Faces or vertices can supply roots. Density weights select source faces or vertices. Emitter supports lifetime variation, random scale and orientation, angular velocity around local Z, world velocity, Brownian acceleration, drag and collision kill.
+ For Hair, enable Hair Dynamics and play from the start. Guides use world-space Verlet integration with pinned roots, segment constraints, bending, gravity, force fields and sphere or box collisions. Children follow guides. Use length weights, tip radius, clump, roughness and curl. Use more segments for curl. A dynamic strand uses at least four segments.
+ Bake All Dynamics fills the transient scene cache. Hair retains up to 32 MiB or 2000 frames per system. Older frames are recomputed. Clear after editing the emitter or forces. Play sequentially for moving emitters. Large geometry is limited to protect mobile memory.
+-This CPU approximation does not implement Blender's exact hair cloth solver, self-collision, interpolated children, particle editing, boid brains, particle fluids or persistent disk caches.
++In Particles, choose Physics Type → Boids for local separation, alignment and cohesion or Fluid for a particle pressure and viscosity model. Set interaction radius relative to emitter spacing. This is a bounded neighbourhood CPU solver, with a maximum of 192 candidates per point. It does not implement Blender's entire boid rule editor, combat, or its exact fluid integrators.
++Hair → Particle Edit changes numbered guides or all guides using local-axis comb, cut, grow, straighten and reset. The seed determines guide numbering. Interpolated children blend neighbouring guides. Hair Dynamics adds self-repulsion between guide points, pin goals, bend damping and solver iterations. This mobile model does not perform continuous edge collision or full Blender cloth solving. There is no freehand viewport brush.
++After playing or baking, Save Disk Cache writes available frames to a compressed .bmspc file. Reload on the same system using Load Disk Cache. Cache data is separate from the project. The file limit is 16 MiB and decoded positions are bounded. Outside saved frames the live simulation runs. Clear the cache after changing animation, forces or colliders.
++Export System writes a Python script for Blender 4.3. Run in the desktop Text Editor to create a new scene with the active base emitter, weights and compatible native system settings. Play the timeline to use Blender's own solver. This does not transfer guide edits, custom forces, colliders, modifiers, animation or cached frames. Some parameters use different scales and numerical results will differ.
+diff -urN before27b/tools/verify_particle27.py current/tools/verify_particle27.py
+--- before27b/tools/verify_particle27.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/verify_particle27.py	2026-12-29 12:08:43.909823986 +0000
+@@ -0,0 +1,16 @@
++import bpy,runpy
++assert bpy.app.version[:2]==(4,3)
++for i in range(4):
++    print("Blender 4.3 particle export",i,flush=True)
++    r=runpy.run_path(f'app/build/phase27/system{i}.py')
++    p=r['settings']
++    assert p.count==8 and p.emit_from=='FACE'
++    if i<3:
++        assert p.physics_type==['NEWTON','BOIDS','FLUID'][i]
++    else:
++        assert p.type=='HAIR' and p.child_type=='INTERPOLATED'
++        assert r['system'].use_hair_dynamics
++        assert r['system'].cloth.collision_settings.use_self_collision
++    r['s'].frame_set(2)
++    bpy.context.view_layer.update()
++print('Blender 4.3 Newton, Boids, Fluid and Hair Dynamics export: OK')
