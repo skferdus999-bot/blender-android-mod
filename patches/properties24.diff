@@ -1,27 +1,79 @@
 diff -urN before24/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
 --- before24/.github/workflows/viewport.yml	2026-12-29 05:41:47.159936203 +0000
-+++ current/.github/workflows/viewport.yml	2026-12-29 07:27:04.454483198 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 07:31:43.270506666 +0000
 @@ -19,5 +19,5 @@
        - run: bash gradlew :app:assembleDebug --max-workers=2
        - uses: actions/upload-artifact@v4
          with:
 -          name: BMS-Properties-Phase23-1.87.31
-+          name: BMS-Properties-Phase24-1.87.32
++          name: BMS-Properties-Phase24-1.87.33
            path: app/build/outputs/apk/debug/*.apk
 diff -urN before24/app/build.gradle.kts current/app/build.gradle.kts
 --- before24/app/build.gradle.kts	2026-12-29 05:41:47.157233425 +0000
-+++ current/app/build.gradle.kts	2026-12-29 07:27:04.452785403 +0000
++++ current/app/build.gradle.kts	2026-12-29 07:31:43.266555011 +0000
 @@ -17,8 +17,8 @@
          applicationId = "com.bms.studio.obj0006.f9panel5"
          minSdk = 24
          targetSdk = 34
 -        versionCode = 188
 -        versionName = "1.87.31-properties-phase23"
-+        versionCode = 189
-+        versionName = "1.87.32-properties-phase24"
++        versionCode = 190
++        versionName = "1.87.33-properties-phase24"
          ndk { abiFilters += listOf("arm64-v8a") }
          externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
      }
+diff -urN before24/app/src/main/java/com/bms/studio/MainActivity.kt current/app/src/main/java/com/bms/studio/MainActivity.kt
+--- before24/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-29 00:39:46.359522795 +0000
++++ current/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-29 07:31:43.255610689 +0000
+@@ -1014,7 +1014,7 @@
+         val s = ed.scene
+         if (s.renderCamera() == null) { toast("No camera in the scene (Add ▸ Camera)"); return }
+         val n = s.frameEnd - s.frameStart + 1
+-        Dialogs.confirm(this, "Render Animation", "Render frames ${s.frameStart}–${s.frameEnd} ($n frames) at ${s.renderSize()[0]}×${s.renderSize()[1]} as ${if(s.output6.movie)"MP4" else if(s.output6.jpeg)"a JPEG sequence" else "a PNG sequence"}?", "Render") {
++        Dialogs.confirm(this, "Render Animation", "Render frames ${s.frameStart}–${s.frameEnd} ($n frames) at ${s.renderSize()[0]}×${s.renderSize()[1]} as ${if(s.output6.movie)"MP4 · H.264 · ${s.fps} fps · ${s.output6.bitrate} Mbps · "+(if(s.renderEngine==1)"CPU Path Tracer" else "Raster")+(if(s.renderSize().any{it%2!=0})" (padded to even size)" else "") else if(s.output6.jpeg)"a JPEG sequence" else "a PNG sequence"}?", "Render") {
+             showDock("render")
+             val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = n; progress = 0 }
+             val label = TextView(this).apply { setTextColor(T.TEXT); text = "Starting…" }
+diff -urN before24/app/src/main/java/com/bms/studio/Movie6.kt current/app/src/main/java/com/bms/studio/Movie6.kt
+--- before24/app/src/main/java/com/bms/studio/Movie6.kt	2026-12-28 11:38:14.879547289 +0000
++++ current/app/src/main/java/com/bms/studio/Movie6.kt	2026-12-29 07:31:43.256592509 +0000
+@@ -5,6 +5,7 @@
+ import android.net.Uri
+ import android.provider.MediaStore
+ import com.bms.studio.core.Scene
++import com.bms.studio.core.Video24
+ import java.io.File
+ import java.nio.ByteBuffer
+ 
+@@ -117,20 +118,23 @@
+         error("No encoder input buffer")
+     }
+     fun frame(width:Int,height:Int,pixels:IntArray){
+-        if(encoder==null)start(width,height)
+-        require(w==width && h==height)
++        val frame24=Video24.pad(width,height,pixels)
++        if(encoder==null)start(Video24.even(width),Video24.even(height))
++        require(w==Video24.even(width) && h==Video24.even(height)){"Animation resolution changed"}
+         val i=input()
+         val c=encoder!!
+         val image=requireNotNull(c.getInputImage(i)){"This encoder cannot accept flexible YUV. Use image sequence."}
+         val planes=image.planes
+         val buffers=Array(3){planes[it].buffer}
+         for(y in 0 until h)for(x in 0 until w){
+-            val rgb=pixels[y*w+x]
++            val rgb=frame24[y*w+x]
+             val r=rgb shr 16 and 255;val g=rgb shr 8 and 255;val b=rgb and 255
+             buffers[0].put(y*planes[0].rowStride+x*planes[0].pixelStride,(((66*r+129*g+25*b+128) shr 8)+16).toByte())
+             if(x%2==0 && y%2==0){
+-                buffers[1].put(y/2*planes[1].rowStride+x/2*planes[1].pixelStride,(((-38*r-74*g+112*b+128) shr 8)+128).toByte())
+-                buffers[2].put(y/2*planes[2].rowStride+x/2*planes[2].pixelStride,(((112*r-94*g-18*b+128) shr 8)+128).toByte())
++                val chroma=Video24.block(frame24,y*w+x,w)
++                val cr=chroma shr 16 and 255;val cg=chroma shr 8 and 255;val cb=chroma and 255
++                buffers[1].put(y/2*planes[1].rowStride+x/2*planes[1].pixelStride,(((-38*cr-74*cg+112*cb+128) shr 8)+128).toByte())
++                buffers[2].put(y/2*planes[2].rowStride+x/2*planes[2].pixelStride,(((112*cr-94*cg-18*cb+128) shr 8)+128).toByte())
+             }
+         }
+         c.queueInputBuffer(i,0,w*h*3/2,count*1000000L/fps,0)
 diff -urN before24/app/src/main/java/com/bms/studio/core/Path24.kt current/app/src/main/java/com/bms/studio/core/Path24.kt
 --- before24/app/src/main/java/com/bms/studio/core/Path24.kt	1970-01-01 00:00:00.000000000 +0000
 +++ current/app/src/main/java/com/bms/studio/core/Path24.kt	2026-12-29 07:26:44.062167043 +0000
@@ -202,6 +254,32 @@ diff -urN before24/app/src/main/java/com/bms/studio/core/Scene.kt current/app/sr
      val render23=Render23()
      val world22=World22()
      var worldColor = floatArrayOf(0.05f, 0.05f, 0.05f)
+diff -urN before24/app/src/main/java/com/bms/studio/core/Video24.kt current/app/src/main/java/com/bms/studio/core/Video24.kt
+--- before24/app/src/main/java/com/bms/studio/core/Video24.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Video24.kt	2026-12-29 07:31:43.256944537 +0000
+@@ -0,0 +1,22 @@
++package com.bms.studio.core
++
++object Video24 {
++    fun even(n:Int)=n+(n and 1)
++    fun pad(w:Int,h:Int,pixels:IntArray):IntArray{
++        require(w>0 && h>0 && pixels.size.toLong()==w.toLong()*h)
++        val stride=even(w)
++        if(stride==w && even(h)==h)return pixels
++        val dst=IntArray(stride*even(h))
++        for(y in 0 until even(h)){
++            val row=minOf(y,h-1)*w
++            pixels.copyInto(dst,y*stride,row,row+w)
++            if(w!=stride)dst[y*stride+w]=pixels[row+w-1]
++        }
++        return dst
++    }
++    fun block(p:IntArray,i:Int,w:Int):Int{
++        val a=p[i];val b=p[i+1];val c=p[i+w];val d=p[i+w+1]
++        fun avg(k:Int)=(((a ushr k and 255)+(b ushr k and 255)+(c ushr k and 255)+(d ushr k and 255)+2)/4)
++        return (avg(16) shl 16) or (avg(8) shl 8) or avg(0)
++    }
++}
 diff -urN before24/app/src/main/java/com/bms/studio/core/render/PathTracer.kt current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt
 --- before24/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 04:27:30.352739778 +0000
 +++ current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 07:26:44.062578624 +0000
@@ -301,18 +379,28 @@ diff -urN before24/app/src/main/java/com/bms/studio/core/render/PathTracer.kt cu
              ox = ctx.px + ctx.ngx * eps * sgn; oy = ctx.py + ctx.ngy * eps * sgn; oz = ctx.pz + ctx.ngz * eps * sgn
 diff -urN before24/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
 --- before24/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 05:41:17.459271228 +0000
-+++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 07:26:44.059070589 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 07:31:43.252965069 +0000
 @@ -480,7 +480,7 @@
      companion object {
          val TAB_KEYWORDS: Map<String, List<String>> = mapOf(
              "Tool" to listOf("Tool","Workspace","Pin Scene","Filter Add-ons","Stroke","Stabilizer","Falloff","Hardness","Spacing","Pressure","Proportional Editing","Texture","Alpha","Weight","Blend","Mirror","Snap Base","Axis Lock","Grid Step", "Snap", "Orientation", "Pivot", "Brush", "Radius", "Strength", "Symmetry", "Proportional", "Snap (1 m / 15° / 0.1)", "Orientation", "Pivot", "Extend (multi-select)", "3D Cursor Location", "Reset Cursor to World Origin", "Clear All Annotations", "Clear Measurements", "Proportional Editing (Edit Mode)", "Enabled", "Connected Only", "Radius", "Falloff", "Add Object Defaults", "Size", "Segments"),
 -            "Render" to listOf("Real-Time Sampling","Screen Tracing","Fast GI Approximation","Shadow Maps","Clamping","Scene Overrides","Trace Steps","Resolution Divisor","Screen Tracing","Reflections","Refraction","Max Roughness","Thickness Scale","Trace Distance Scale","Edge Fade","Diffuse Bounce","Bounce Strength","Ambient Occlusion","Occlusion Samples","Distance Scale","Occlusion Strength","Shadow Lights","Contact Shadows","Filter Radius","Bias Scale","Direct Light","Indirect Light","Render", "Engine", "Path Tracer", "Samples", "Bounces", "Color Management", "AgX", "Filmic", "Exposure", "Gamma", "Denoise", "Bloom", "Render Engine", "Engine", "Render Image (F12)", "Render Animation (Ctrl F12)", "Path Tracer Sampling", "Denoise", "Samples", "Seed", "Clamp Direct", "Clamp Indirect", "Light Paths (Max Bounces)", "Total", "Diffuse", "Glossy", "Transmission", "Transparent", "Color Management", "View Transform", "Look", "Gamma", "Sampling", "Anti-Aliasing", "Shadows", "Soft Shadows (PCF)", "Film", "Exposure", "Camera", "Scene Camera"),
-+            "Render" to listOf("Adaptive Sampling","Noise Threshold","Bake","Caustics","Linear Denoising","Real-Time Sampling","Screen Tracing","Fast GI Approximation","Shadow Maps","Clamping","Scene Overrides","Trace Steps","Resolution Divisor","Screen Tracing","Reflections","Refraction","Max Roughness","Thickness Scale","Trace Distance Scale","Edge Fade","Diffuse Bounce","Bounce Strength","Ambient Occlusion","Occlusion Samples","Distance Scale","Occlusion Strength","Shadow Lights","Contact Shadows","Filter Radius","Bias Scale","Direct Light","Indirect Light","Render", "Engine", "Path Tracer", "Samples", "Bounces", "Color Management", "AgX", "Filmic", "Exposure", "Gamma", "Denoise", "Bloom", "Render Engine", "Engine", "Render Image (F12)", "Render Animation (Ctrl F12)", "Path Tracer Sampling", "Denoise", "Samples", "Seed", "Clamp Direct", "Clamp Indirect", "Light Paths (Max Bounces)", "Total", "Diffuse", "Glossy", "Transmission", "Transparent", "Color Management", "View Transform", "Look", "Gamma", "Sampling", "Anti-Aliasing", "Shadows", "Soft Shadows (PCF)", "Film", "Exposure", "Camera", "Scene Camera"),
++            "Render" to listOf("MP4","H.264","Adaptive Sampling","Noise Threshold","Bake","Caustics","Linear Denoising","Real-Time Sampling","Screen Tracing","Fast GI Approximation","Shadow Maps","Clamping","Scene Overrides","Trace Steps","Resolution Divisor","Screen Tracing","Reflections","Refraction","Max Roughness","Thickness Scale","Trace Distance Scale","Edge Fade","Diffuse Bounce","Bounce Strength","Ambient Occlusion","Occlusion Samples","Distance Scale","Occlusion Strength","Shadow Lights","Contact Shadows","Filter Radius","Bias Scale","Direct Light","Indirect Light","Render", "Engine", "Path Tracer", "Samples", "Bounces", "Color Management", "AgX", "Filmic", "Exposure", "Gamma", "Denoise", "Bloom", "Render Engine", "Engine", "Render Image (F12)", "Render Animation (Ctrl F12)", "Path Tracer Sampling", "Denoise", "Samples", "Seed", "Clamp Direct", "Clamp Indirect", "Light Paths (Max Bounces)", "Total", "Diffuse", "Glossy", "Transmission", "Transparent", "Color Management", "View Transform", "Look", "Gamma", "Sampling", "Anti-Aliasing", "Shadows", "Soft Shadows (PCF)", "Film", "Exposure", "Camera", "Scene Camera"),
              "Output" to listOf("Output", "Resolution", "Frame Start", "Frame End", "FPS", "Format", "PNG", "Aspect", "Format", "Resolution Presets…", "Resolution", "Swap X / Y", "Resolution X", "Resolution Y", "Frame Rate", "Output", "File Name", "Image", "JPEG Quality", "Animation", "Bitrate", "Frame Range", "Frame Start", "End"),
              "View Layer" to listOf("View Layer", "Passes", "AOV", "Z", "Normal", "Denoising", "View Layer", "Name", "Pass", "Transparent Film", "Collections"),
              "Scene" to listOf("Scene","Temperature","Keying Set","Unit Scale","Unit System","Rotation","Mass","Time","Mute","Offset","Copy Settings","Custom Properties", "Units", "Gravity", "Rigid Body World", "Substeps", "Solver Iterations", "Active Camera", "Scene", "Name", "Length", "Gravity", "Camera", "MP4 Audio · Choose AAC / M4A…", "Remove Audio"),
-@@ -2208,6 +2208,55 @@
+@@ -2206,8 +2206,65 @@
+                     choice(p, "Engine", listOf("BMS Raster (GPU)", "BMS Path Tracer (CPU)"), { ed.scene.renderEngine.coerceIn(0, 1) }) { ed.scene.renderEngine = it }
+                     label(p, "BMS Raster: OpenGL ES 3.0 rasterizer with shadow maps and MSAA. BMS Path Tracer: unidirectional CPU path tracer ported from Cycles formulas (GGX / Oren-Nayar BSDFs, light units, Principled layering, sky models). Neither engine is Cycles or EEVEE; the path tracer supports World volumes.", 0xFFE0A050.toInt())
                      button(p, "Render Image (F12)") { onRender?.invoke() }
++                    button(p,"Render MP4 · H.264…"){
++                        if(!out.movie){
++                            ed.pushUndo("MP4 Output")
++                            out.movie=true;builtKey="";ed.changed("scene");refresh()
++                        }
++                        onRenderAnim?.invoke()
++                    }
++                    label(p,"MP4 uses the selected engine. Set resolution, FPS, bitrate and frame range in Output.")
                      button(p, "Render Animation (Ctrl F12)") { onRenderAnim?.invoke() }
                  }
 +                val path24=ed.scene.path24
@@ -367,10 +455,19 @@ diff -urN before24/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt curren
                  section("Path Tracer Sampling") { p ->
                      num(p,"Denoise",{out.denoise},{out.denoise=it},.05f,0f,1f)
                      label(p,"Edge-aware smoothing on the final path-traced image.")
+@@ -2314,7 +2371,7 @@
+                     choice(p,"Animation",listOf("Image Sequence","MP4 · H.264"),{if(out.movie)1 else 0}){out.movie=it==1}
+                     if(out.movie){
+                         num(p,"Bitrate",{out.bitrate.toFloat()},{out.bitrate=it.toInt()},1f,1f,50f,0," Mbps",true)
+-                        label(p,"MP4 uses even dimensions. Audio is in Scene. JPEG and MP4 have no alpha.")
++                        label(p,"MP4 pads odd dimensions by one pixel. Audio is in Scene. JPEG and MP4 have no alpha.")
+                     }
+                 }
+                 section("Frame Range") { p ->
 diff -urN before24/app/src/test/java/com/bms/studio/core/Phase24Test.kt current/app/src/test/java/com/bms/studio/core/Phase24Test.kt
 --- before24/app/src/test/java/com/bms/studio/core/Phase24Test.kt	1970-01-01 00:00:00.000000000 +0000
-+++ current/app/src/test/java/com/bms/studio/core/Phase24Test.kt	2026-12-29 07:27:27.249068331 +0000
-@@ -0,0 +1,49 @@
++++ current/app/src/test/java/com/bms/studio/core/Phase24Test.kt	2026-12-29 07:31:43.277957261 +0000
+@@ -0,0 +1,58 @@
 +package com.bms.studio.core
 +import com.bms.studio.core.render.PathTracer
 +import org.junit.Test
@@ -419,15 +516,26 @@ diff -urN before24/app/src/test/java/com/bms/studio/core/Phase24Test.kt current/
 +        val expanded=Retopo.bake(m,m,32,3,p)
 +        assertTrue(expanded.argb.count{it!=0}>expanded.covered)
 +    }
++    @Test fun moviePadding(){
++        val p=intArrayOf(1,2,3,4,5,6,7,8,9)
++        assertArrayEquals(intArrayOf(1,2,3,3,4,5,6,6,7,8,9,9,7,8,9,9),Video24.pad(3,3,p))
++        val even=IntArray(8)
++        assertSame(even,Video24.pad(4,2,even))
++    }
++    @Test fun chromaAverage(){
++        assertEquals(0x808080,Video24.block(intArrayOf(0xff0000,0x00ff00,0x0000ff,0xffffff),0,2))
++    }
 +}
 diff -urN before24/docs/Properties-Phase24.md current/docs/Properties-Phase24.md
 --- before24/docs/Properties-Phase24.md	1970-01-01 00:00:00.000000000 +0000
-+++ current/docs/Properties-Phase24.md	2026-12-29 07:27:04.456150147 +0000
-@@ -0,0 +1,4 @@
-+# Path tracing • 1.87.32
++++ current/docs/Properties-Phase24.md	2026-12-29 07:31:43.273199990 +0000
+@@ -0,0 +1,6 @@
++# Path tracing • 1.87.33
 +Render → BMS Path Tracer. Adaptive sampling checks relative standard error of luminance with alpha at pass boundaries. Samples is the maximum. Animated Seed adds the frame. Minimum bounces controls roulette. Caustic switches reject glossy reflection and transmission continuations after diffuse events. Volume bounces remain under World.
 +Linear Denoising runs a multiscale edge-aware filter before display conversion. Set Strength above zero. The original output smoothing runs separately.
 +Bake exports PNG from the active base mesh with existing UVs. AO uses object-space distances and self-occlusion only. Overlapping islands use the first face. The margin expands covered pixels. No full Cycles backend, OIDN, OptiX or combined light bake.
++
++Render → Render MP4 selects H.264 output and opens the animation confirmation. Both engines feed the Android encoder. Output controls frame range, frame rate and bitrate. Odd sizes replicate the last column or row. The encoder averages chroma over each 2×2 block. AAC audio is optional in Scene. Android 10+ saves in Movies/BlenderMobileStudio. Encoder size and frame rate limits depend on hardware.
 diff -urN before24/tools/compare_phase22.py current/tools/compare_phase22.py
 --- before24/tools/compare_phase22.py	2026-12-29 05:41:47.165688918 +0000
 +++ current/tools/compare_phase22.py	2026-12-29 07:27:04.456150147 +0000
