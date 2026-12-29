@@ -1,0 +1,916 @@
+diff -urN before22b/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before22b/.github/workflows/viewport.yml	2026-12-29 01:40:43.472716204 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 02:24:33.030103994 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase22-1.87.28
++          name: BMS-Properties-Phase22-1.87.29
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before22b/app/build.gradle.kts current/app/build.gradle.kts
+--- before22b/app/build.gradle.kts	2026-12-29 01:40:43.471135354 +0000
++++ current/app/build.gradle.kts	2026-12-29 02:24:33.024929774 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 185
+-        versionName = "1.87.28-properties-phase22"
++        versionCode = 186
++        versionName = "1.87.29-properties-phase22"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before22b/app/src/main/cpp/CMakeLists.txt current/app/src/main/cpp/CMakeLists.txt
+--- before22b/app/src/main/cpp/CMakeLists.txt	2026-12-28 16:12:52.662387345 +0000
++++ current/app/src/main/cpp/CMakeLists.txt	2026-12-29 02:20:55.915749151 +0000
+@@ -135,3 +135,4 @@
+ add_subdirectory(exact)
+ add_subdirectory(vdb)
+ add_subdirectory(cache14)
++add_subdirectory(exr22)
+diff -urN before22b/app/src/main/cpp/exr22/CMakeLists.txt current/app/src/main/cpp/exr22/CMakeLists.txt
+--- before22b/app/src/main/cpp/exr22/CMakeLists.txt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/cpp/exr22/CMakeLists.txt	2026-12-29 02:20:55.918536956 +0000
+@@ -0,0 +1,23 @@
++cmake_minimum_required(VERSION 3.18)
++set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
++set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
++foreach(opt INSTALL INSTALL_TOOLS INSTALL_PKG_CONFIG BUILD_TOOLS BUILD_EXAMPLES INSTALL_EXAMPLES BUILD_PYTHON)
++  set(OPENEXR_${opt} OFF CACHE BOOL "" FORCE)
++endforeach()
++set(OPENEXR_FORCE_INTERNAL_DEFLATE ON CACHE BOOL "" FORCE)
++set(OPENEXR_FORCE_INTERNAL_IMATH ON CACHE BOOL "" FORCE)
++set(FETCHCONTENT_SOURCE_DIR_DEFLATE "${CMAKE_CURRENT_SOURCE_DIR}/deflate" CACHE PATH "" FORCE)
++set(FETCHCONTENT_SOURCE_DIR_IMATH "${CMAKE_CURRENT_SOURCE_DIR}/imath" CACHE PATH "" FORCE)
++set(IMATH_BUILD_TESTS OFF CACHE BOOL "" FORCE)
++set(CMAKE_POSITION_INDEPENDENT_CODE ON)
++add_compile_options(-w)
++add_subdirectory(openexr EXCLUDE_FROM_ALL)
++add_library(bmsexr SHARED bridge.cpp)
++target_link_libraries(bmsexr PRIVATE OpenEXR::OpenEXR)
++if(NOT ANDROID)
++  find_package(JNI REQUIRED)
++  target_include_directories(bmsexr PRIVATE ${JNI_INCLUDE_DIRS})
++  set_target_properties(bmsexr PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
++else()
++  target_link_options(bmsexr PRIVATE "-Wl,-z,max-page-size=16384")
++endif()
+diff -urN before22b/app/src/main/cpp/exr22/bridge.cpp current/app/src/main/cpp/exr22/bridge.cpp
+--- before22b/app/src/main/cpp/exr22/bridge.cpp	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/cpp/exr22/bridge.cpp	2026-12-29 02:20:55.919671189 +0000
+@@ -0,0 +1,91 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#include <jni.h>
++#include <ImfIO.h>
++#include <ImfMultiPartInputFile.h>
++#include <ImfInputPart.h>
++#include <ImfHeader.h>
++#include <ImfChannelList.h>
++#include <ImfFrameBuffer.h>
++#include <ImfCompositeDeepScanLine.h>
++#include <vector>
++#include <string>
++#include <mutex>
++#include <cstring>
++#include <algorithm>
++#include <cmath>
++#include <stdexcept>
++
++using namespace OPENEXR_IMF_NAMESPACE;
++namespace {
++struct Memory : IStream {
++    std::vector<char> bytes;
++    uint64_t pos=0;
++    explicit Memory(size_t size):IStream("World.exr"),bytes(size){}
++    bool read(char* dst,int n) override {
++        if(n<0 || size_t(n)>bytes.size()-pos)throw std::runtime_error("Truncated EXR");
++        std::memcpy(dst,bytes.data()+pos,n);
++        pos+=n;return pos<bytes.size();
++    }
++    uint64_t tellg() override{return pos;}
++    void seekg(uint64_t where) override {
++        if(where>bytes.size())throw std::runtime_error("Bad EXR offset");
++        pos=where;
++    }
++    int64_t size() override{return bytes.size();}
++};
++}
++extern "C" JNIEXPORT jfloatArray JNICALL
++Java_com_bms_studio_core_Exr22_nativeImage(JNIEnv* env,jobject,jbyteArray raw) {
++    try{
++        static std::once_flag init;
++        std::call_once(init,[]{
++            Header::setMaxImageSize(8192,8192);
++            Header::setMaxTileSize(2048,2048);
++            CompositeDeepScanLine::setMaximumSampleCount(1048576);
++        });
++        const int len=env->GetArrayLength(raw);
++        if(len<16 || len>12*1024*1024)return nullptr;
++        Memory data(len);
++        env->GetByteArrayRegion(raw,0,len,reinterpret_cast<jbyte*>(data.bytes.data()));
++        MultiPartInputFile parts(data,0,false);
++        for(int p=0;p<std::min(64,parts.parts());++p){
++            const auto& head=parts.header(p);
++            const auto& dw=head.dataWindow();
++            const auto& channels=head.channels();
++            int64_t w=int64_t(dw.max.x)-dw.min.x+1,h=int64_t(dw.max.y)-dw.min.y+1;
++            if(w<1 || h<1 || w>4096 || h>2048 || w*h>2097152)continue;
++            std::string prefix;
++            bool found=false, gray=false;
++            int count=0;
++            for(auto it=channels.begin();it!=channels.end();++it){
++                if(++count>64)throw std::runtime_error("Too many channels");
++                std::string key=it.name();
++                if(key!="R" && (key.size()<3 || key.substr(key.size()-2)!=".R"))continue;
++                auto candidate=key.substr(0,key.size()-1);
++                if(channels.findChannel(candidate+"G") && channels.findChannel(candidate+"B")){
++                    if(!found || candidate.empty() || candidate.find("Combined.")!=std::string::npos)prefix=candidate;
++                    found=true;
++                }
++            }
++            if(!found){if(!channels.findChannel("Y"))continue;gray=true;}
++            std::vector<float> pix(2+w*h*3,0);
++            pix[0]=float(w);pix[1]=float(h);
++            FrameBuffer fb;
++            for(int k=0;k<(gray?1:3);k++){
++                std::string name=gray?"Y":prefix+"RGB"[k];
++                fb.insert(name,Slice::Make(FLOAT,pix.data()+2+k,dw,3*sizeof(float),w*3*sizeof(float)));
++            }
++            InputPart part(parts,p);
++            part.setFrameBuffer(fb);
++            part.readPixels(dw.min.y,dw.max.y);
++            for(size_t i=2;i<pix.size();i++){
++                if(gray)pix[i]=pix[i-(i-2)%3];
++                pix[i]=std::isfinite(pix[i])?std::clamp(pix[i],0.f,65504.f):0;
++            }
++            auto ret=env->NewFloatArray(pix.size());
++            if(ret)env->SetFloatArrayRegion(ret,0,pix.size(),pix.data());
++            return ret;
++        }
++    }catch(...){}
++    return nullptr;
++}
+diff -urN before22b/app/src/main/cpp/exr22/prepare.sh current/app/src/main/cpp/exr22/prepare.sh
+--- before22b/app/src/main/cpp/exr22/prepare.sh	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/cpp/exr22/prepare.sh	2026-12-29 02:20:55.917506885 +0000
+@@ -0,0 +1,13 @@
++#!/bin/bash
++set -euo pipefail
++cd "$(dirname "$0")"
++get_tree(){
++  if [ -e "$1/REVISION" ]; then return; fi
++  git clone --quiet --depth 1 --branch "$2" "https://github.com/$3.git" "$1"
++  git -C "$1" rev-parse HEAD > "$1/REVISION"
++  rm -rf "$1/.git"
++}
++get_tree openexr v3.3.12 AcademySoftwareFoundation/openexr
++get_tree imath v3.1.12 AcademySoftwareFoundation/Imath
++get_tree deflate v1.18 ebiggers/libdeflate
++rm -rf openexr/website openexr/src/test openexr/docs imath/docs imath/website
+diff -urN before22b/app/src/main/java/com/bms/studio/core/Exr22.kt current/app/src/main/java/com/bms/studio/core/Exr22.kt
+--- before22b/app/src/main/java/com/bms/studio/core/Exr22.kt	2026-12-29 01:39:22.382027115 +0000
++++ current/app/src/main/java/com/bms/studio/core/Exr22.kt	2026-12-29 02:20:55.937354011 +0000
+@@ -34,7 +34,16 @@
+         for(i in 1 until n)data[i]=(data[i-1]+data[i]-128).toByte()
+         return ByteArray(n){i->data[if(i%2==0)i/2 else (n+1)/2+i/2]}
+     }
++    private external fun nativeImage(data:ByteArray):FloatArray?
++    private val available by lazy{runCatching{System.loadLibrary("bmsexr")}.isSuccess}
+     fun read(file:ByteArray):Radiance6{
++        if(!available)return scanlines(file)
++        val pixels=requireNotNull(nativeImage(file)){"Unsupported or damaged EXR, or panorama exceeds the mobile image limit"}
++        val w=pixels[0].toInt();val h=pixels[1].toInt()
++        require(w*h*3+2==pixels.size)
++        return Radiance6(w,h,byteArrayOf(),pixels.copyOfRange(2,pixels.size))
++    }
++    private fun scanlines(file:ByteArray):Radiance6{
+         val b=bytes(file)
+         require(b.int==20000630)
+         val flags=b.int
+diff -urN before22b/app/src/main/java/com/bms/studio/core/ShaderSource.kt current/app/src/main/java/com/bms/studio/core/ShaderSource.kt
+--- before22b/app/src/main/java/com/bms/studio/core/ShaderSource.kt	2026-12-28 23:39:39.925718046 +0000
++++ current/app/src/main/java/com/bms/studio/core/ShaderSource.kt	2026-12-29 02:21:44.433311546 +0000
+@@ -47,7 +47,7 @@
+ uniform highp sampler2DShadow uShadow; uniform mat4 uShadowMat; uniform int uShadowL; uniform float uShadowTexel; uniform int uShadowSoft; uniform float uExposure;
+ """ + TONE + """
+ uniform highp sampler2D uEnvSky;
+-uniform float uEnvStrength;
++uniform float uEnvStrength; uniform vec3 uFogColor22; uniform vec2 uFog22;
+ uniform highp sampler2D uDepthMap;
+ uniform highp sampler2D uDiffuseMap;
+ uniform mat4 uSceneVP,uSceneInv;
+@@ -330,6 +330,7 @@
+     frag=vec4(log2(1.0+clamp(col,0.0,255.0))/8.0,1.0);
+     return;
+   }
++  if(uMode==2 && uFog22.x>0.0)col=mix(uFogColor22,col,exp(-uFog22.x*min(length(uCam-vW),uFog22.y)));
+   frag = vec4(tone(col), clamp(s.alpha,0.0,1.0)*uColor.a);
+ }
+ """
+diff -urN before22b/app/src/main/java/com/bms/studio/core/World22.kt current/app/src/main/java/com/bms/studio/core/World22.kt
+--- before22b/app/src/main/java/com/bms/studio/core/World22.kt	2026-12-29 01:38:30.668340539 +0000
++++ current/app/src/main/java/com/bms/studio/core/World22.kt	2026-12-29 02:22:33.997359604 +0000
+@@ -3,13 +3,20 @@
+ 
+ import com.bms.studio.core.render.SkyModel
+ import kotlin.math.*
++import com.bms.studio.core.tex.ProcTex
+ import org.json.JSONArray
+ import org.json.JSONObject
+ 
+ enum class WorldKind22(val label:String,val inputs:Int=0){
+     COLOR("RGB"),ENV("Environment Texture"),SKY("Sky Texture"),GRADIENT("Gradient Texture"),
+     NOISE("Noise Texture"),BACKGROUND("Background",1),MIX("Mix Shader",2),ADD("Add Shader",2),
+-    CAMERA("Light Path · Is Camera Ray",2),TINT("Multiply",1),GAMMA("Gamma",1),INVERT("Invert",1)
++    CAMERA("Light Path · Is Camera Ray",2),TINT("Multiply",1),GAMMA("Gamma",1),INVERT("Invert",1),
++    CHECKER("Checker Texture"),WAVE("Wave Texture"),MAGIC("Magic Texture"),WHITE("White Noise"),
++    VALUE("Value"), RAMP("Color Ramp",1), LUMA("RGB to BW",1), EXPOSURE("Exposure",1),
++    HUE("Hue",1), SATURATION("Saturation",1), CLAMP("Clamp",1), CONTRAST("Contrast",1),
++    MULTIPLY("Multiply Colors",2), SUBTRACT("Subtract",2), SCREEN("Screen",2),
++    DIFFUSE("Is Diffuse Ray",2), GLOSSY("Is Glossy Ray",2), TRANSMIT("Is Transmission Ray",2),
++    NORMAL("Texture Coordinate · Normal")
+ }
+ 
+ private fun color22(j:JSONObject,k:String,default:FloatArray):FloatArray{
+@@ -19,15 +26,17 @@
+ private fun array22(c:FloatArray)=JSONArray().apply{c.forEach{put(it.toDouble())}}
+ 
+ class WorldNode22(val id:Int,val kind:WorldKind22){
++    var px=0f
++    var py=0f
+     var a=0
+     var b=0
+     var muted=false
+-    var factor=when(kind){WorldKind22.MIX->.5f;WorldKind22.NOISE->5f;else->1f}
++    var factor=when(kind){WorldKind22.MIX->.5f;WorldKind22.NOISE,WorldKind22.CHECKER,WorldKind22.WHITE,WorldKind22.WAVE,WorldKind22.MAGIC->5f;WorldKind22.HUE,WorldKind22.EXPOSURE->0f;else->1f}
+     var color=if(kind==WorldKind22.GRADIENT)floatArrayOf(.08f,.22f,.55f) else floatArrayOf(1f,1f,1f)
+     var image=0L
+     var angle=0f
+     fun json()=JSONObject().put("id",id).put("kind",kind.name).put("a",a).put("b",b)
+-        .put("mute",muted).put("factor",factor.toDouble()).put("color",array22(color))
++        .put("x",px.toDouble()).put("y",py.toDouble()).put("mute",muted).put("factor",factor.toDouble()).put("color",array22(color))
+         .put("image",image).put("angle",angle.toDouble())
+ }
+ 
+@@ -42,6 +51,11 @@
+     var tilt=0f
+     var roll=0f
+     var display:FloatArray?=null
++    var transport=false
++    var anisotropy=0f
++    var scatter=1f
++    var volumeSteps=4
++    var emission=0f
+     var density=0f
+     var volume=floatArrayOf(.6f,.7f,.8f)
+     var distance=100f
+@@ -52,6 +66,7 @@
+     fun add(k:WorldKind22):WorldNode22{
+         require(nodes.size<32){"Maximum 32 world nodes"}
+         val n=WorldNode22((nodes.maxOfOrNull{it.id}?:0)+1,k)
++        n.px=(nodes.size%4)*220f;n.py=(nodes.size/4)*155f
+         if(k.inputs>0)n.a=output
+         nodes.add(n);output=n.id
+         return n
+@@ -112,6 +127,8 @@
+     fun json()=JSONObject().put("name",name).put("nodes",JSONArray().apply{nodes.forEach{put(it.json())}})
+         .put("enabled",useNodes).put("output",output).put("visibility",visible)
+         .put("projection",projection).put("filter",interpolation).put("tilt",tilt.toDouble()).put("roll",roll.toDouble())
++        .put("transport",transport).put("anisotropy",anisotropy.toDouble()).put("scatter",scatter.toDouble())
++        .put("steps",volumeSteps).put("emission",emission.toDouble())
+         .put("density",density.toDouble()).put("volume",array22(volume)).put("distance",distance.toDouble())
+         .put("display",display?.let{array22(it)}).put("keys",JSONObject().also{j->keys.forEach{(k,v)->j.put(k.toString(),array22(v))}})
+         .put("props",JSONObject().also{j->props.forEach{(k,v)->j.put(k,v.toDouble())}})
+@@ -120,6 +137,11 @@
+         useNodes=j.optBoolean("enabled");output=j.optInt("output");visible=j.optInt("visibility",15)
+         projection=j.optInt("projection");interpolation=j.optInt("filter")
+         tilt=j.optDouble("tilt",0.0).toFloat();roll=j.optDouble("roll",0.0).toFloat()
++        transport=j.optBoolean("transport")
++        anisotropy=j.optDouble("anisotropy",0.0).toFloat().coerceIn(-.98f,.98f)
++        scatter=j.optDouble("scatter",1.0).toFloat().coerceIn(0f,1f)
++        emission=j.optDouble("emission",0.0).toFloat().coerceIn(0f,100f)
++        volumeSteps=j.optInt("steps",4).coerceIn(0,32)
+         density=j.optDouble("density",0.0).toFloat().coerceIn(0f,100f)
+         volume=color22(j,"volume",volume);distance=j.optDouble("distance",100.0).toFloat().coerceIn(0f,100000f)
+         display=if(j.has("display"))color22(j,"display",FloatArray(3)) else null
+@@ -137,9 +159,11 @@
+                 val k=WorldKind22.values().firstOrNull{it.name==v.optString("kind")}?:continue
+                 if(id !in 1..1000000 || node(id)!=null)continue
+                 nodes.add(WorldNode22(id,k).apply{
++                    px=v.optDouble("x",((i%4)*220).toDouble()).toFloat()
++                    py=v.optDouble("y",((i/4)*155).toDouble()).toFloat()
+                     a=v.optInt("a");b=v.optInt("b");muted=v.optBoolean("mute")
+                     color=color22(v,"color",color);image=v.optLong("image")
+-                    factor=v.optDouble("factor",1.0).toFloat().coerceIn(0f,10000f)
++                    factor=v.optDouble("factor",1.0).toFloat().coerceIn(if(k==WorldKind22.EXPOSURE)-20f else 0f,10000f)
+                     angle=v.optDouble("angle",0.0).toFloat()
+                 })
+             }
+@@ -171,7 +195,7 @@
+     private val left=IntArray(graph.size){indices[graph[it].a]?:0}
+     private val right=IntArray(graph.size){indices[graph[it].b]?:0}
+     private val work=object:ThreadLocal<FloatArray>(){override fun initialValue()=FloatArray(3*graph.size+3)}
+-    val split=config.density>0 || config.visible and 1==0 || config.visible and 4==0 || graph.any{it.kind==WorldKind22.CAMERA}
++    val split=config.density>0 || config.visible and 1==0 || config.visible and 4==0 || graph.any{it.kind in listOf(WorldKind22.CAMERA,WorldKind22.GLOSSY,WorldKind22.DIFFUSE,WorldKind22.TRANSMIT)}
+     private fun env(x:Float,y:Float,z:Float,image:Long,angle:Float,out:FloatArray){
+         val map=maps[if(image==0L)defaultMap else image]
+         val hd=if(image==0L)hdr else null
+@@ -223,6 +247,15 @@
+                 if(!n.muted)when(n.kind){
+                     WorldKind22.ENV->env(x,y,z,n.image,n.angle,out)
+                     WorldKind22.SKY->sky!!.eval(x,y,z,out)
++                    WorldKind22.NORMAL->{out[0]=x*.5f+.5f;out[1]=y*.5f+.5f;out[2]=z*.5f+.5f}
++                    WorldKind22.CHECKER->out.fill(ProcTex.checker(x,y,z,n.factor),0,3)
++                    WorldKind22.WAVE->out.fill(ProcTex.wave(x,y,z,n.factor,0f,2f,1f,.5f,0f),0,3)
++                    WorldKind22.MAGIC->ProcTex.magic(x,y,z,n.factor,1f,2).copyInto(out,0,0,3)
++                    WorldKind22.WHITE->ProcTex.whiteNoise(x*n.factor,y*n.factor,z*n.factor).copyInto(out,0,0,3)
++                    WorldKind22.HUE->{
++                        val hsv=Compositor.rgbToHsv(buf[a],buf[a+1],buf[a+2])
++                        Compositor.hsvToRgb((hsv[0]+n.factor)%1f,hsv[1],hsv[2]).copyInto(out,0,0,3)
++                    }
+                     WorldKind22.NOISE->{
+                         val f=n.factor
+                         val q=com.bms.studio.core.tex.BlenderNoise.noiseTexture(x,y,z,f,2f,.5f,2f,0f,1f,0f)
+@@ -234,6 +267,25 @@
+                     val av=buf[a+k];val bv=buf[b+k]
+                     buf[dst+k]=if(n.muted)av else when(n.kind){
+                         WorldKind22.COLOR->n.color[k]
++                        WorldKind22.VALUE->n.factor
++                        WorldKind22.CHECKER,WorldKind22.WAVE,WorldKind22.WHITE,WorldKind22.MAGIC,WorldKind22.NORMAL,WorldKind22.HUE->out[k]
++                        WorldKind22.DIFFUSE->if(ray==2)bv else av
++                        WorldKind22.GLOSSY->if(ray==4)bv else av
++                        WorldKind22.TRANSMIT->if(ray==8)bv else av
++                        WorldKind22.CONTRAST->(av-.5f)*n.factor+.5f
++                        WorldKind22.CLAMP->av.coerceIn(0f,n.factor)
++                        WorldKind22.EXPOSURE->av*2f.pow(n.factor)
++                        WorldKind22.MULTIPLY->av*bv
++                        WorldKind22.SCREEN->1f-(1f-av)*(1f-bv)
++                        WorldKind22.SUBTRACT->av-bv
++                        WorldKind22.LUMA,WorldKind22.RAMP,WorldKind22.SATURATION->{
++                            val l=.2126f*buf[a]+.7152f*buf[a+1]+.0722f*buf[a+2]
++                            when(n.kind){
++                                WorldKind22.RAMP->base[k]+(n.color[k]-base[k])*l.coerceIn(0f,1f)
++                                WorldKind22.SATURATION->l+(av-l)*n.factor
++                                else->l
++                            }
++                        }
+                         WorldKind22.ENV,WorldKind22.SKY,WorldKind22.NOISE->out[k]
+                         WorldKind22.GRADIENT->base[k]+(n.color[k]-base[k])*(z*.5f+.5f)
+                         WorldKind22.BACKGROUND->av*n.factor
+@@ -254,7 +306,7 @@
+     fun fog(color:FloatArray,length:Float){
+         if(config.density<=0f)return
+         val f=exp(-config.density*min(length,config.distance))
+-        for(k in 0..2)color[k]=color[k]*f+config.volume[k]*(1-f)
++        for(k in 0..2)color[k]=color[k]*f+(if(config.transport)config.volume[k]*config.scatter+config.emission/config.density else config.volume[k])*(1-f)
+     }
+     fun bake(w:Int,h:Int,ray:Int):FloatArray{
+         val data=FloatArray(w*h*3);val tmp=FloatArray(3)
+diff -urN before22b/app/src/main/java/com/bms/studio/core/render/Medium22.kt current/app/src/main/java/com/bms/studio/core/render/Medium22.kt
+--- before22b/app/src/main/java/com/bms/studio/core/render/Medium22.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/render/Medium22.kt	2026-12-29 02:21:44.410427310 +0000
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core.render
++import com.bms.studio.core.World22
++import kotlin.math.*
++
++/** Homogeneous world medium. Distances in scene units, phase density per steradian. */
++class Medium22(w:World22){
++    val density=w.density
++    val enabled=w.transport && density>0f && w.distance>0f
++    val range=w.distance
++    val albedo=FloatArray(3){w.volume[it].coerceIn(0f,1f)*w.scatter.coerceIn(0f,1f)}
++    val g=w.anisotropy.coerceIn(-.98f,.98f)
++    val limit=w.volumeSteps.coerceIn(0,32)
++    val emission=w.emission.coerceAtLeast(0f)
++    fun trans(d:Float)=if(enabled)exp(-density*d.coerceIn(0f,range)) else 1f
++    fun freePath(u:Float)=-ln(1f-u.coerceIn(0f,.99999994f))/max(density,1e-12f)
++    fun phase(cosine:Float):Float{
++        val a=1f+g*g-2f*g*cosine.coerceIn(-1f,1f)
++        return (1f-g*g)/(12.5663706f*a*sqrt(a))
++    }
++    fun cosine(u:Float):Float{
++        if(abs(g)<.0001f)return 2*u-1f
++        val q=(1-g*g)/(1-g+2*g*u)
++        return ((1+g*g-q*q)/(2*g)).coerceIn(-1f,1f)
++    }
++}
+diff -urN before22b/app/src/main/java/com/bms/studio/core/render/PathTracer.kt current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt
+--- before22b/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 01:38:30.671611632 +0000
++++ current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 02:21:44.433081961 +0000
+@@ -54,6 +54,7 @@
+     private val lights = ArrayList<Light>()
+ 
+     // world
++    private lateinit var medium:Medium22
+     private lateinit var world22:WorldEval22
+ 
+     // camera
+@@ -172,7 +173,7 @@
+         }
+     }
+ 
+-    private fun buildWorld(){world22=WorldEval22(scene)}
++    private fun buildWorld(){world22=WorldEval22(scene);medium=Medium22(scene.world22)}
+ 
+     private fun buildCamera(w: Int, h: Int) {
+         val cam = scene.renderCamera()
+@@ -322,6 +323,7 @@
+         var tmin = tmin0; var tmax = tmax0
+         var tr = 1f; var tg = 1f; var tb = 1f
+         var bounce = 0; var nDiff = 0; var nGloss = 0; var nTrans = 0; var nTransp = 0
++        var remaining22=medium.range;var events22=0
+         var rayKind=1;var cameraDistance=Float.MAX_VALUE
+         var lastSingular = true; var cameraRay = true; var alpha = 0f
+         var dist = 0f // accumulated distance for bump footprint
+@@ -329,6 +331,51 @@
+         while (true) {
+             val hitAny = bvh.intersect(ox, oy, oz, dx, dy, dz, tmin, tmax, hit, wk.stack,masks=masks,ray=rayKind)
+             val tHit = if (hitAny) hit.t else tmax
++            if(medium.enabled && remaining22>0f){
++                val segment=min(tHit,remaining22)
++                val path=medium.freePath(rng.next())
++                remaining22-=min(segment,path)
++                if(path<segment){
++                    val px=ox+dx*path;val py=oy+dy*path;val pz=oz+dz*path
++                    if(cameraRay && !st.filmTransparent)alpha=1f
++                    if(medium.emission>0f){
++                        val e=medium.emission/medium.density
++                        addL(out,tr*e,tg*e,tb*e,bounce,st,!cameraRay)
++                    }
++                    if(events22>=medium.limit || bounce>=st.maxBounces)break
++                    tr*=medium.albedo[0];tg*=medium.albedo[1];tb*=medium.albedo[2]
++                    if(maxOf(tr,tg,tb)<1e-8f)break
++                    for(light in lights){
++                        val sun=light.type==LightType.SUN
++                        var lx=if(sun)-light.dir[0] else light.co[0]-px
++                        var ly=if(sun)-light.dir[1] else light.co[1]-py
++                        var lz=if(sun)-light.dir[2] else light.co[2]-pz
++                        val len=sqrt(lx*lx+ly*ly+lz*lz)
++                        if(len<1e-5f)continue
++                        lx/=len;ly/=len;lz/=len
++                        val d=if(sun)Float.MAX_VALUE else len
++                        val angle=-(lx*light.dir[0]+ly*light.dir[1]+lz*light.dir[2])
++                        val gain=when(light.type){
++                            LightType.SUN->1f
++                            LightType.SPOT->spotAtt(light,-lx,-ly,-lz)/(12.56637f*len*len)
++                            LightType.AREA->max(0f,angle)/(3.14159265f*len*len)
++                            else->1f/(12.56637f*len*len)
++                        }
++                        if(gain<=0f)continue
++                        if(light.shadows && bvh.intersect(px,py,pz,lx,ly,lz,1e-5f,d*.9999f,wk.hit,wk.stack,masks=masks,ray=16))continue
++                        val k=gain*medium.phase(dx*lx+dy*ly+dz*lz)*medium.trans(d)
++                        addL(out,tr*light.strength[0]*k,tg*light.strength[1]*k,tb*light.strength[2]*k,bounce,st,true)
++                    }
++                    val ct=medium.cosine(rng.next())
++                    val stheta=sqrt(max(0f,1f-ct*ct));val phi=6.2831853f*rng.next()
++                    val a=stheta*cos(phi);val b=stheta*sin(phi)
++                    val basis=wk.fr;Bsdf.basis(dx,dy,dz,basis)
++                    dx=dx*ct+a*basis[0]+b*basis[3];dy=dy*ct+a*basis[1]+b*basis[4];dz=dz*ct+a*basis[2]+b*basis[5]
++                    ox=px;oy=py;oz=pz;tmin=1e-5f;tmax=Float.MAX_VALUE
++                    events22++;bounce++;lastSingular=false;cameraRay=false;rayKind=2
++                    continue
++                }
++            }
+             if(cameraRay && hitAny && cameraDistance==Float.MAX_VALUE)cameraDistance=tHit
+             // light objects (camera / after singular events)
+             if (lastSingular && lights.isNotEmpty()) {
+@@ -405,7 +452,7 @@
+             dx = ndx; dy = ndy; dz = ndz; tmin = 0f; tmax = Float.MAX_VALUE
+             if (!isTransparentStep) dist = 0f
+         }
+-        if(alpha>0f)world22.fog(out,cameraDistance)
++        if(alpha>0f && !medium.enabled)world22.fog(out,cameraDistance)
+         val o = FloatArray(4); o[0] = out[0]; o[1] = out[1]; o[2] = out[2]; o[3] = alpha
+         return o
+     }
+@@ -619,6 +666,7 @@
+                 Bsdf.eval(cc,c.vx,c.vy,c.vz,lx,ly,lz,e,wk.tmp)
+                 if(gain!=1f){e[0]=r+(e[0]-r)*gain;e[1]=g+(e[1]-g)*gain;e[2]=b+(e[2]-b)*gain}
+             }
++            if(medium.enabled){val attenuation=medium.trans(dist);er*=attenuation;eg*=attenuation;eb*=attenuation}
+             var fr = e[0] * er * tr; var fg = e[1] * eg * tg; var fb = e[2] * eb * tb
+             if (!(fr + fg + fb > 0f)) continue
+             // shadow ray (transparent shadows through Transparent closures, like Cycles)
+diff -urN before22b/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before22b/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 01:40:43.465254111 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 02:22:34.011599689 +0000
+@@ -2024,11 +2024,18 @@
+             num(p,"Rotation X",{w.roll},{w.roll=it},1f,-360f,360f,suffix="°")
+             num(p,"Rotation Y",{w.tilt},{w.tilt=it},1f,-360f,360f,suffix="°")
+             button(p,"Reset Mapping"){update("Reset Mapping"){w.roll=0f;w.tilt=0f;out.rotation=0f}}
+-            label(p,"HDR up to 12 MB and 2,097,152 pixels. EXR supports RGB scanlines with ZIP, ZIPS or no compression.")
++            label(p,"HDR up to 12 MB and 2,097,152 pixels. OpenEXR reads the first compatible RGB or luminance part.")
+             if(w.useNodes && w.order().none{it.kind==WorldKind22.ENV})label(p,"Connect Environment Texture to World Output to use this panorama.")
+         }
+         worldSky22(scene)
+         section("World Nodes"){p->
++            button(p,"Open World Node Editor"){
++                if(!w.useNodes)update("Enable World Nodes"){
++                    if(w.nodes.isEmpty())w.setup(scene,when{out.hdr.isNotEmpty() || out.environment!=0L->1;scene.worldUseSky->2;else->0})
++                    w.useNodes=true
++                }
++                WorldCanvas22(context,ed).open{builtKey="";refresh()}
++            }
+             val presets=listOf("Background","Environment Texture","Sky Texture","Mix HDRI and Sky","HDRI Lighting / Flat Camera","Horizon Gradient","Noise")
+             button(p,"New Node Setup…"){
+                 Dialogs.choice(context,"World Nodes",presets){i->
+@@ -2059,12 +2066,14 @@
+                 }
+             }
+             when(n.kind){
+-                WorldKind22.COLOR,WorldKind22.TINT,WorldKind22.GRADIENT->
++                WorldKind22.COLOR,WorldKind22.TINT,WorldKind22.RAMP,WorldKind22.GRADIENT->
+                     p.addView(ColorRow(context,"Color",{n.color}){c->update("Node Color"){n.color=c.copyOf(3)}})
+                 WorldKind22.ENV->{
+                     choice(p,"Source",listOf("Scene Environment")+maps.map{it.name},{maps.indexOfFirst{it.id==n.image}+1}){n.image=maps.getOrNull(it-1)?.id?:0L}
+                     if(w.projection==0)num(p,"Rotation",{n.angle},{n.angle=it},1f,-360f,360f,suffix="°")
+                 }
++                WorldKind22.CHECKER,WorldKind22.WAVE,WorldKind22.MAGIC,WorldKind22.WHITE,WorldKind22.VALUE,WorldKind22.CLAMP,WorldKind22.HUE,WorldKind22.EXPOSURE,WorldKind22.SATURATION,WorldKind22.CONTRAST->
++                    num(p,n.kind.label,{n.factor},{n.factor=it},.05f,if(n.kind==WorldKind22.EXPOSURE)-20f else 0f,if(n.kind==WorldKind22.HUE)1f else 100f)
+                 WorldKind22.SKY->label(p,"Uses the Sky Texture settings above.")
+                 WorldKind22.BACKGROUND,WorldKind22.NOISE,WorldKind22.GAMMA,WorldKind22.MIX->{
+                     val param=when(n.kind){WorldKind22.BACKGROUND->"Strength";WorldKind22.NOISE->"Scale";WorldKind22.GAMMA->"Gamma";else->"Factor"}
+@@ -2083,11 +2092,16 @@
+             }
+             label(p,"Path Tracer evaluates all four ray types.")
+         }
+-        section("Volume · Distance Fog",false){p->
++        section("Volume",false){p->
++            choice(p,"Transport",listOf("Distance Fog","Volume Scatter / Absorption"),{if(w.transport)1 else 0}){w.transport=it==1}
++            num(p,"Scatter Fraction",{w.scatter},{w.scatter=it},.01f,0f,1f)
++            num(p,"Anisotropy",{w.anisotropy},{w.anisotropy=it},.01f,-.98f,.98f)
++            num(p,"Volume Bounces",{w.volumeSteps.toFloat()},{w.volumeSteps=it.roundToInt()},1f,0f,32f,isInt=true)
++            num(p,"Emission",{w.emission},{w.emission=it},.01f,0f,100f)
+             num(p,"Density",{w.density},{w.density=it},.001f,0f,100f)
+             num(p,"Maximum Distance",{w.distance},{w.distance=it},1f,0f,100000f)
+             p.addView(ColorRow(context,"Fog Color",{w.volume}){c->update("Fog Color"){w.volume=c.copyOf(3)}})
+-            label(p,"The Path Tracer uses distance to the first surface. The viewport previews fog on the background.")
++            label(p,"Path Tracer samples the medium. Set Scatter Fraction to zero for absorption. The viewport uses distance fog.")
+         }
+         section("Viewport Display",false){p->
+             p.addView(ColorRow(context,"Solid Background",{w.display?:scene.worldColor}){c->update("Solid Background"){w.display=c.copyOf(3)}})
+diff -urN before22b/app/src/main/java/com/bms/studio/ui/WorldCanvas22.kt current/app/src/main/java/com/bms/studio/ui/WorldCanvas22.kt
+--- before22b/app/src/main/java/com/bms/studio/ui/WorldCanvas22.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/ui/WorldCanvas22.kt	2026-12-29 02:23:37.187730538 +0000
+@@ -0,0 +1,206 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.ui
++
++import android.app.Dialog
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.Path
++import android.graphics.RectF
++import android.view.*
++import android.widget.*
++import com.bms.studio.Editor
++import com.bms.studio.core.*
++import kotlin.math.*
++
++/** World-only graph. Links are stored on the destination, never on the view. */
++class WorldCanvas22(ctx:Context,private val ed:Editor):View(ctx){
++    private val w=ed.scene.world22
++    private val dp=resources.displayMetrics.density
++    private var zoom=dp
++    private var ox=24*dp
++    private var oy=30*dp
++    private val pen=Paint(Paint.ANTI_ALIAS_FLAG)
++    private var selected=w.output
++    private var dragged=0
++    private var wire=0
++    private var px=0f
++    private var py=0f
++    private var moved=false
++    private var pinching=false
++    private var saved=false
++    private val outputX get()=(w.nodes.maxOfOrNull{it.px}?:0f)+250f
++    private fun message(s:String)=Toast.makeText(context,s,Toast.LENGTH_SHORT).show()
++    private fun edit(title:String,op:()->Unit){
++        ed.pushUndo(title);op();ed.changed("scene");invalidate()
++    }
++    private fun fit(){
++        if(width<=0 || height<=0)return
++        val x0=min(0f,w.nodes.minOfOrNull{it.px}?:0f)
++        val y0=min(0f,w.nodes.minOfOrNull{it.py}?:0f)
++        val y1=max(0f,w.nodes.maxOfOrNull{it.py}?:0f)
++        zoom=min((width-44*dp)/(outputX+180-x0),(height-44*dp)/(y1+120-y0)).coerceIn(.18f*dp,1.5f*dp)
++        ox=22*dp-x0*zoom;oy=22*dp-y0*zoom;invalidate()
++    }
++    private val scale=ScaleGestureDetector(ctx,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){
++        override fun onScale(detector:ScaleGestureDetector):Boolean{
++            val next=(zoom*detector.scaleFactor).coerceIn(.15f*dp,3f*dp)
++            ox=detector.focusX-(detector.focusX-ox)*next/zoom
++            oy=detector.focusY-(detector.focusY-oy)*next/zoom
++            zoom=next;invalidate();return true
++        }
++    })
++    fun open(done:()->Unit){
++        val dialog=Dialog(context,android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
++        val root=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xff252527.toInt())}
++        val bar=LinearLayout(context)
++        fun button(label:String,op:()->Unit){
++            bar.addView(Button(context).apply{text=label;isAllCaps=false;textSize=12f;setOnClickListener{op()}})
++        }
++        button("Done"){dialog.dismiss()}
++        button("+ Node"){
++            val all=WorldKind22.values()
++            if(w.nodes.size>=32)message("Maximum 32 nodes")
++            else Dialogs.choice(context,"Add World Node",all.map{it.label}){i->
++                edit("Add World Node"){
++                    val n=w.add(all[i]);selected=n.id
++                    if(w.nodes.any{it!==n && abs(it.px-n.px)<175 && abs(it.py-n.py)<120})n.py=(w.nodes.maxOfOrNull{it.py}?:0f)+150
++                };fit()
++            }
++        }
++        fun useNode(op:(WorldNode22)->Unit){
++            val n=w.node(selected)
++            if(n==null)message("Select a node first") else op(n)
++        }
++        button("Edit"){useNode{settings(it)}}
++        button("Output"){useNode{n->edit("Set World Output"){w.output=n.id}}}
++        button("Mute"){useNode{n->edit("Toggle World Node"){n.muted=!n.muted}}}
++        button("Duplicate"){useNode{src->
++            if(w.nodes.size>=32)message("Maximum 32 nodes") else edit("Duplicate World Node"){
++                val old=w.output
++                val n=w.add(src.kind)
++                n.a=src.a;n.b=src.b;n.color=src.color.clone();n.image=src.image;n.factor=src.factor
++                n.angle=src.angle;n.px=src.px+32;n.py=src.py+135;selected=n.id;w.output=old
++            }
++        }}
++        button("Remove"){useNode{n->edit("Remove World Node"){w.remove(n);selected=w.output}}}
++        button("Fit"){fit()}
++        root.addView(HorizontalScrollView(context).apply{addView(bar)})
++        root.addView(this,LinearLayout.LayoutParams(-1,0,1f))
++        root.addView(TextView(context).apply{text="  Drag a yellow output to an input. Tap an input to unlink. Pinch to zoom.  ";textSize=12f;setPadding(10,6,10,8)})
++        dialog.setContentView(root)
++        dialog.setOnDismissListener{done()}
++        dialog.show()
++        dialog.window?.setLayout(-1,-1)
++        post{fit()}
++    }
++    private fun settings(n:WorldNode22){
++        when(n.kind){
++            WorldKind22.COLOR,WorldKind22.TINT,WorldKind22.GRADIENT,WorldKind22.RAMP->
++                Dialogs.color(context,n.kind.label,n.color.clone()){v->edit("Edit World Color"){n.color=v.copyOf(3)}}
++            WorldKind22.ENV->{
++                val maps=ImageLib.images.values.toList()
++                Dialogs.choice(context,"Environment",listOf("Scene Environment")+maps.map{it.name}){i->
++                    edit("Set Environment"){n.image=maps.getOrNull(i-1)?.id?:0L}
++                }
++            }
++            WorldKind22.SKY->message("Edit the sky in World → Sky Texture")
++            WorldKind22.NOISE,WorldKind22.CHECKER,WorldKind22.WAVE,WorldKind22.WHITE,WorldKind22.MAGIC,
++            WorldKind22.BACKGROUND,WorldKind22.MIX,WorldKind22.GAMMA,WorldKind22.CONTRAST,WorldKind22.CLAMP,
++            WorldKind22.SATURATION,WorldKind22.HUE,WorldKind22.VALUE,WorldKind22.EXPOSURE->
++                Dialogs.number(context,n.kind.label,n.factor,false){v->if(v.isFinite())edit("Edit World Node"){
++                    n.factor=v.coerceIn(if(n.kind==WorldKind22.EXPOSURE)-20f else 0f,if(n.kind==WorldKind22.MIX || n.kind==WorldKind22.HUE)1f else 10000f)
++                }}
++            else->message("Drag an output to connect this node")
++        }
++    }
++    override fun onDraw(c:Canvas){
++        c.drawColor(0xff1c1d20.toInt())
++        c.save();c.translate(ox,oy);c.scale(zoom,zoom)
++        pen.style=Paint.Style.FILL;pen.color=0xff37383c.toInt()
++        for(i in floor(-ox/32/zoom).toInt()..ceil((width-ox)/32/zoom).toInt())
++            for(j in floor(-oy/32/zoom).toInt()..ceil((height-oy)/32/zoom).toInt())c.drawCircle(i*32f,j*32f,1f,pen)
++        fun link(id:Int,x:Float,y:Float){
++            val n=w.node(id)?:return
++            val u=n.px+170;val v=n.py+44
++            val k=max(44f,abs(x-u)*.45f)
++            pen.style=Paint.Style.STROKE;pen.strokeWidth=2.5f;pen.color=0xffdbbc68.toInt()
++            c.drawPath(Path().apply{moveTo(u,v);cubicTo(u+k,v,x-k,y,x,y)},pen)
++        }
++        for(n in w.nodes){
++            if(n.kind.inputs>0)link(n.a,n.px,n.py+69)
++            if(n.kind.inputs>1)link(n.b,n.px,n.py+96)
++        }
++        link(w.output,outputX,69f)
++        if(wire!=0)link(wire,px,py)
++        fun tile(x:Float,y:Float,title:String,head:Int,on:Boolean){
++            val rect=RectF(x,y,x+170,y+116)
++            pen.style=Paint.Style.FILL;pen.color=0xff38393d.toInt()
++            c.drawRoundRect(rect,8f,8f,pen);pen.color=head
++            c.drawRoundRect(x,y,x+170,y+28,8f,8f,pen)
++            if(on){pen.color=0xffffa446.toInt();pen.style=Paint.Style.STROKE;pen.strokeWidth=2f;c.drawRoundRect(rect,8f,8f,pen)}
++            pen.style=Paint.Style.FILL;pen.color=Color.WHITE;pen.textSize=12f
++            c.drawText(title.take(23),x+8,y+19,pen)
++        }
++        fun socket(x:Float,y:Float,label:String,output:Boolean=false){
++            pen.color=if(output)0xffffcf59.toInt() else 0xff9cd995.toInt()
++            c.drawCircle(x,y,6f,pen);pen.color=Color.WHITE
++            c.drawText(label,if(output)x-49 else x+12,y+4,pen)
++        }
++        for(n in w.nodes){
++            tile(n.px,n.py,n.kind.label,if(n.muted)0xff595959.toInt() else if(n.kind.inputs==0)0xff815238.toInt() else 0xff376446.toInt(),n.id==selected)
++            socket(n.px+170,n.py+44,"Result",true)
++            if(n.kind.inputs>0)socket(n.px,n.py+69,if(n.a==0)"World Color" else "A · #"+n.a)
++            if(n.kind.inputs>1)socket(n.px,n.py+96,if(n.b==0)"World Color" else "B · #"+n.b)
++            pen.color=0xffdedee1.toInt();c.drawText("#"+n.id,n.px+10,n.py+48,pen)
++            if(n.kind.inputs==0){
++                pen.color=Color.rgb((n.color[0].coerceIn(0f,1f)*255).toInt(),(n.color[1].coerceIn(0f,1f)*255).toInt(),(n.color[2].coerceIn(0f,1f)*255).toInt())
++                c.drawRoundRect(n.px+12,n.py+67,n.px+158,n.py+94,4f,4f,pen)
++            }
++        }
++        tile(outputX,0f,"World Output",0xff783a3b.toInt(),false);socket(outputX,69f,"Surface")
++        c.restore()
++    }
++    override fun onTouchEvent(e:MotionEvent):Boolean{
++        scale.onTouchEvent(e)
++        if(e.pointerCount>1){pinching=true;wire=0;dragged=0;return true}
++        val x=(e.x-ox)/zoom;val y=(e.y-oy)/zoom
++        fun near(a:Float,b:Float)=hypot(x-a,y-b)<18f
++        when(e.actionMasked){
++            MotionEvent.ACTION_DOWN->{
++                pinching=false;px=x;py=y;moved=false;saved=false;wire=0;dragged=0
++                for(n in w.nodes.asReversed()){
++                    if(near(n.px+170,n.py+44)){wire=n.id;selected=n.id;break}
++                    if(x in n.px-12..n.px+170 && y in n.py..n.py+116){selected=n.id;dragged=n.id;break}
++                }
++            }
++            MotionEvent.ACTION_MOVE->if(!pinching){
++                val dx=x-px;val dy=y-py
++                if(!moved && hypot(dx,dy)<3f)return true
++                moved=true
++                val n=w.node(dragged)
++                if(wire!=0){px=x;py=y}
++                else if(n!=null){
++                    if(!saved){ed.pushUndo("Move World Node");saved=true}
++                    n.px+=dx;n.py+=dy;px=x;py=y
++                }else{ox+=dx*zoom;oy+=dy*zoom}
++            }
++            MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_UP->{
++                if(!pinching && e.actionMasked==MotionEvent.ACTION_UP){
++                    if(wire!=0 && near(outputX,69f))edit("World Output"){w.output=wire}
++                    else if(wire!=0 || !moved){
++                        outer@for(n in w.nodes.asReversed())for(i in 0 until n.kind.inputs)
++                            if(near(n.px,n.py+69+27*i)){
++                                edit("Link World Nodes"){if(!w.connect(n,i==1,wire))message("Circular link rejected")}
++                                break@outer
++                            }
++                    }
++                }
++                if(saved)ed.changed("scene")
++                dragged=0;wire=0
++            }
++        }
++        invalidate();return true
++    }
++}
+diff -urN before22b/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt
+--- before22b/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 01:38:30.672794511 +0000
++++ current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 02:21:44.434915490 +0000
+@@ -1035,6 +1035,10 @@
+                         glUniform3fv(u(prog,"uOrthoEye"),1,if(c.isOrthoNow) (-c.forward).toArray() else floatArrayOf(0f,0f,0f),0)
+                     }
+                     glUniform1i(u(prog,"uEnvSky"),7)
++                    val fog=s.world22
++                    glUniform2f(u(prog,"uFog22"),fog.density,fog.distance)
++                    val tint=if(fog.transport && fog.density>0f)FloatArray(3){fog.volume[it]*fog.scatter+fog.emission/fog.density} else fog.volume
++                    glUniform3fv(u(prog,"uFogColor22"),1,tint,0)
+                     glUniform1f(u(prog,"uEnvStrength"),if(mode==2 && s.world22.mapped(s)) 1f else -1f)
+                     glUniform1i(u(prog,"uEnable10"),1)
+                     glUniform4fv(u(prog,"uEffect10[0]"),8,effect10,0)
+diff -urN before22b/app/src/test/java/com/bms/studio/core/WorldAdvanced22Test.kt current/app/src/test/java/com/bms/studio/core/WorldAdvanced22Test.kt
+--- before22b/app/src/test/java/com/bms/studio/core/WorldAdvanced22Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/WorldAdvanced22Test.kt	2026-12-29 02:24:33.033775758 +0000
+@@ -0,0 +1,72 @@
++package com.bms.studio.core
++
++import com.bms.studio.core.render.*
++import org.junit.Assert.*
++import org.junit.Test
++import kotlin.math.*
++
++class WorldAdvanced22Test {
++    @Test fun exrFormats(){
++        for(name in listOf("RLE","PIZ","PXR24","DWAA","DWAB","B44","B44A","TILED","MULTI","DEEP")){
++            val data=javaClass.getResourceAsStream("/world22_$name.exr")!!.use{it.readBytes()}
++            val image=try{Radiance6.decode(data)}catch(e:Exception){throw AssertionError(name,e)}
++            val rgb=FloatArray(3)
++            image.sample(0f,0f,1f,0f,1f,rgb)
++            assertEquals(name,2f,rgb[0],.1f)
++            assertEquals(name,.5f,rgb[2],.1f)
++        }
++    }
++    @Test fun scatteringMath(){
++        for(g in listOf(-.75f,0f,.75f)){
++            val m=Medium22(World22().apply{transport=true;anisotropy=g;density=.5f;distance=10f})
++            assertEquals(exp(-1f),m.trans(2f),.0001f)
++            assertEquals(2f,m.freePath(1f-exp(-1f)),.0001f)
++            var mass=0.0;var mean=0.0
++            for(i in 0 until 4096){
++                val p=(i+.5f)/4096
++                mass+=m.phase(p*2-1)*4*PI/4096
++                mean+=m.cosine(p)/4096
++            }
++            assertEquals(1.0,mass,.001)
++            assertEquals(g.toDouble(),mean,.001)
++        }
++    }
++    @Test fun volumeTransport(){
++        val s=Scene.defaultScene()
++        s.world22.apply{transport=true;density=.25f;distance=10f;scatter=.8f;anisotropy=.5f;emission=.1f}
++        val t=PathTracer(s);t.build(8,8)
++        val image=t.render(PathTracer.Settings(samples=4,threads=1))
++        assertTrue(image.all{it.isFinite()})
++        assertTrue(image.indices.any{it%4!=3 && image[it]>0f})
++        val copy=ProjectIO.projectFromString(ProjectIO.projectToString(s))
++        assertTrue(copy.world22.transport)
++        assertEquals(.5f,copy.world22.anisotropy,0f)
++    }
++    @Test fun nodeRoundTrip(){
++        for(kind in WorldKind22.values()){
++            val s=Scene()
++            val w=s.world22
++            w.useNodes=true
++            val n=w.add(kind)
++            n.px=-44f;n.py=17f
++            val copy=Scene()
++            copy.world22.read(w.json())
++            assertEquals(-44f,copy.world22.nodes.single().px,0f)
++            assertTrue(kind.label,WorldEval22(copy).bake(8,4,1).all{it.isFinite()})
++        }
++    }
++    @Test fun raySelectors(){
++        for((kind,bit) in listOf(WorldKind22.DIFFUSE to 2,WorldKind22.GLOSSY to 4,WorldKind22.TRANSMIT to 8)){
++            val s=Scene();val w=s.world22;w.useNodes=true
++            val first=w.add(WorldKind22.VALUE).apply{factor=2f}
++            val second=w.add(WorldKind22.VALUE).apply{factor=3f}
++            w.add(kind).apply{a=first.id;b=second.id}
++            val out=FloatArray(3)
++            val compiled=WorldEval22(s)
++            compiled.sample(1f,0f,0f,bit,out)
++            assertEquals(3f,out[0],0f)
++            compiled.sample(1f,0f,0f,1,out)
++            assertEquals(2f,out[0],0f)
++        }
++    }
++}
+diff -urN before22b/docs/Properties-Phase22.md current/docs/Properties-Phase22.md
+--- before22b/docs/Properties-Phase22.md	2026-12-29 01:41:37.699866131 +0000
++++ current/docs/Properties-Phase22.md	2026-12-29 02:24:33.034906872 +0000
+@@ -1,9 +1,13 @@
+-# Phase 22 • World Properties • BMS 1.87.28 ARM64
++# World Properties • BMS 1.87.29 ARM64
+ 
+-Built from Phase 21. Phases 17 and 18 remain deferred. Open Properties → World and switch to Rendered mode. Use a flat background, load a panorama or choose Sky Texture. With nodes enabled, New Node Setup offers seven starting graphs. Pick sources by node number, connect the last node to World Output and refresh the panorama preview. Input zero means the scene background color. The camera switch separates lighting from camera rays.
++Phase 22 update. Phases 17 and 18 are still deferred.
+ 
+-The viewport and path tracer share the environment evaluator. The viewport bakes a 512 × 256 map. The Path Tracer uses the world directly. Classical sky models use Sun Direction. Nishita uses elevation and rotation. The reset button uses Blender 4.3 sky settings. Older projects retain their settings. The animation section interpolates color, strength, environment rotation and sun angles linearly. World properties and graph links persist with the project.
++Open Properties → World → World Nodes → Open World Node Editor. Drag a yellow socket to a green input. Tap an input to clear its link. Drag a node by its header or move the background to pan. Pinch to zoom. Use Fit to frame the graph. Nodes, links, positions, parameters, sky settings and world animation are saved with the project.
+ 
+-Reference: blender/blender v4.3.0 properties_world.py and node_shader_tex_sky.cc. CI uses bpy 4.3 defaults and actual HALF/FLOAT EXR fixtures for ZIP, ZIPS and uncompressed RGB scanlines. The packed HDR limit is 12 MB, 4096 × 2048 maximum dimensions and 2,097,152 total pixels. No tiled, multipart, PIZ or deep EXR support.
++The editor supports 31 node types with up to 32 nodes per graph. An unconnected input reads World Color. The camera, diffuse, glossy and transmission selectors use input B for matching rays. World Output selects one surface. This is a BMS graph, not full Cycles socket or .blend compatibility.
+ 
+-The World graph is a focused editor with 12 node types and a 32-node cap. It is not a complete Cycles node editor. The mobile sky models, camera-distance fog, separate linear key tracks and viewport reflection maps approximate Blender. Fog does not implement volumetric path scattering. Visibility for transmission is evaluated in the Path Tracer. Preview tone mapping differs from final rendering. Device GPU and touch performance require separate testing.
++Use Volume → Volume Scatter / Absorption with nonzero density for homogeneous free-flight sampling, anisotropic scattering, emission, direct light shadows and multiple scattering in the CPU Path Tracer. Density is inverse scene distance. Set scatter fraction to zero for absorption. The range is a finite path budget. The viewport uses a distance approximation. Spatial volume textures, heterogeneous media, spectral transport and full Cycles light sampling are outside this implementation.
++
++The Android and JVM builds link OpenEXR 3.3.12. RGB and luminance scanlines, tiled base level, first compatible multipart layer and compatible composited deep scanlines are read into a linear RGB environment. The loader limits files to 12 MiB, 4096 × 2048 dimensions and 2,097,152 pixels. No EXR sequence, arbitrary pass picker or deep editing. Export retains the original packed file.
++
++CI compares Blender 4.3 sky defaults and reads its EXR output. Additional OpenEXR fixtures cover tiles, multiple parts and deep scanlines. Tests also cover shader assembly, PNG history, node graph persistence, phase normalization and a small volume render. Device performance and touch interaction require hardware verification.
+diff -urN before22b/tools/compare_phase22.py current/tools/compare_phase22.py
+--- before22b/tools/compare_phase22.py	2026-12-29 01:41:37.698568797 +0000
++++ current/tools/compare_phase22.py	2026-12-29 02:24:33.031517745 +0000
+@@ -21,7 +21,7 @@
+ fmt=s.render.image_settings
+ fmt.file_format='OPEN_EXR'
+ fmt.color_mode='RGB'
+-for codec,depth in [('ZIP','16'),('ZIPS','32'),('NONE','16')]:
++for codec,depth in [('ZIP','16'),('ZIPS','32'),('NONE','16'),('PIZ','16'),('RLE','16'),('PXR24','32'),('DWAA','16'),('DWAB','16'),('B44','16'),('B44A','16')]:
+     fmt.color_depth=depth
+     fmt.exr_codec=codec
+     img.save_render(str((dst/('world22_'+codec+'.exr')).resolve()),scene=s)
+diff -urN before22b/tools/openexr22.py current/tools/openexr22.py
+--- before22b/tools/openexr22.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/openexr22.py	2026-12-29 02:24:33.032771482 +0000
+@@ -0,0 +1,23 @@
++import numpy as np
++import OpenEXR as exr
++from pathlib import Path
++dst=Path('app/src/test/resources')
++rgb=np.zeros((16,16,3),dtype='f')
++rgb[:]=[2,.25,.5]
++tile=exr.TileDescription()
++tile.xSize=8
++tile.ySize=8
++tile.mode=exr.ONE_LEVEL
++tile.roundingMode=exr.ROUND_DOWN
++exr.File({'type':exr.tiledimage,'tiles':tile,'compression':exr.ZIP_COMPRESSION},{'RGB':rgb}).write(str(dst/'world22_TILED.exr'))
++a=exr.Part({'type':exr.scanlineimage},{'Z':np.zeros((16,16),dtype='f')},'Depth')
++b=exr.Part({'type':exr.scanlineimage},{'RGB':rgb},'Color')
++exr.File([a,b]).write(str(dst/'world22_MULTI.exr'))
++def channel(value):
++    result=np.empty((4,4),dtype=object)
++    for index in np.ndindex(result.shape):
++        result[index]=np.array([value],dtype='f')
++    return result
++channels={k:channel(v) for k,v in zip('RGBAZ',[2,.25,.5,1,1])}
++exr.File({'type':exr.deepscanline,'compression':exr.ZIPS_COMPRESSION},channels).write(str(dst/'world22_DEEP.exr'))
++print('OpenEXR reference files ready')
