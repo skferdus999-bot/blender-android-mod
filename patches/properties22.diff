@@ -1,0 +1,1078 @@
+diff -urN before22/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before22/.github/workflows/viewport.yml	2026-12-29 00:29:38.879004363 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 01:40:43.472716204 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase21-1.87.27
++          name: BMS-Properties-Phase22-1.87.28
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before22/app/build.gradle.kts current/app/build.gradle.kts
+--- before22/app/build.gradle.kts	2026-12-29 00:29:38.876886945 +0000
++++ current/app/build.gradle.kts	2026-12-29 01:40:43.471135354 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 184
+-        versionName = "1.87.27-properties-phase21"
++        versionCode = 185
++        versionName = "1.87.28-properties-phase22"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before22/app/src/main/java/com/bms/studio/core/Exr22.kt current/app/src/main/java/com/bms/studio/core/Exr22.kt
+--- before22/app/src/main/java/com/bms/studio/core/Exr22.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Exr22.kt	2026-12-29 01:39:22.382027115 +0000
+@@ -0,0 +1,101 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++
++import java.nio.ByteBuffer
++import java.nio.ByteOrder
++import java.util.zip.Inflater
++
++/** Single-part RGB scanlines. Bound the decoded allocation before inflating blocks. */
++internal object Exr22 {
++    private fun ByteBuffer.word():String{
++        val str=StringBuilder()
++        while(hasRemaining()){
++            val v=get().toInt() and 255
++            if(v==0)return str.toString()
++            require(str.length<255)
++            str.append(v.toChar())
++        }
++        error("Truncated EXR name")
++    }
++    private fun bytes(b:ByteArray)=ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
++    private fun half(bits:Int):Float{
++        val e=(bits ushr 10) and 31
++        val mantissa=bits and 1023
++        if(bits and 32768!=0 || e==31)return 0f
++        return if(e==0)Math.scalb(mantissa.toFloat(),-24) else Math.scalb(1f+mantissa/1024f,e-15)
++    }
++    private fun unzip(input:ByteArray,n:Int):ByteArray{
++        val data=ByteArray(n)
++        val decoder=Inflater()
++        try{
++            decoder.setInput(input)
++            require(decoder.inflate(data)==n && decoder.finished()){"Invalid EXR ZIP data"}
++        }finally{decoder.end()}
++        for(i in 1 until n)data[i]=(data[i-1]+data[i]-128).toByte()
++        return ByteArray(n){i->data[if(i%2==0)i/2 else (n+1)/2+i/2]}
++    }
++    fun read(file:ByteArray):Radiance6{
++        val b=bytes(file)
++        require(b.int==20000630)
++        val flags=b.int
++        require(flags and 255==2 && flags and 0x1a00==0){"Use a single-part scanline EXR"}
++        var w=0;var h=0;var startY=0;var compression=-1
++        val channels=ArrayList<Pair<String,Int>>()
++        while(true){
++            val name=b.word()
++            if(name.isEmpty())break
++            b.word()
++            val length=b.int
++            require(length in 0..b.remaining())
++            val end=b.position()+length
++            when(name){
++                "dataWindow"->{
++                    val x=b.int;startY=b.int
++                    val width=b.int.toLong()-x+1
++                    val height=b.int.toLong()-startY+1
++                    require(width in 1L..4096L && height in 1L..2048L && width*height<=2097152L){"EXR exceeds the mobile panorama limit"}
++                    w=width.toInt();h=height.toInt()
++                }
++                "compression"->compression=b.get().toInt()
++                "channels"->while(b.position()<end){
++                    val key=b.word()
++                    if(key.isEmpty())break
++                    val type=b.int
++                    b.int
++                    require(b.int==1 && b.int==1 && type in 1..2 && channels.size<16){"Choose HALF or FLOAT RGB channels"}
++                    channels.add(key to type)
++                }
++            }
++            require(b.position()<=end)
++            b.position(end)
++        }
++        require(w>0 && h>0 && listOf("R","G","B").all{c->channels.any{it.first==c}}){"EXR needs RGB channels"}
++        require(compression in listOf(0,2,3)){"Choose ZIP, ZIPS or uncompressed EXR"}
++        val step=if(compression==3)16 else 1
++        val offsets=LongArray((h+step-1)/step){b.long}
++        val data=FloatArray(w*h*3)
++        val seen=BooleanArray(h)
++        val rowBytes=w*channels.sumOf{it.second*2}
++        for(offset in offsets){
++            require(offset in 0L..(file.size-8).toLong())
++            b.position(offset.toInt())
++            val y=b.int-startY
++            require(y in 0 until h && y%step==0 && !seen[y])
++            seen[y]=true
++            val count=minOf(h-y,step)
++            val n=b.int
++            val limit=count*rowBytes
++            require(n in 1..minOf(limit,b.remaining()))
++            val packed=ByteArray(n);b.get(packed)
++            val block=bytes(if(n==limit)packed else {require(compression!=0);unzip(packed,limit)})
++            for(j in y until y+count)for((name,type) in channels){
++                val k=when(name){"R"->0;"G"->1;"B"->2;else->-1}
++                for(x in 0 until w){
++                    val v=if(type==1)half(block.short.toInt() and 65535) else block.float
++                    if(k>=0 && v.isFinite())data[(j*w+x)*3+k]=v.coerceIn(0f,65504f)
++                }
++            }
++        }
++        return Radiance6(w,h,byteArrayOf(),data)
++    }
++}
+diff -urN before22/app/src/main/java/com/bms/studio/core/ProjectIO.kt current/app/src/main/java/com/bms/studio/core/ProjectIO.kt
+--- before22/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 00:26:29.105835996 +0000
++++ current/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 01:38:30.671267587 +0000
+@@ -216,7 +216,7 @@
+         val mea = JSONArray(); s.measures.forEach { mea.put(JSONArray().put(v3(it.first)).put(v3(it.second))) }
+         return JSONObject().put("name", s.name).put("objects", objs).put("collections", cols).put("active", s.activeId)
+             .put("cursor", v3(s.cursor)).put("frame", s.frame).put("frameStart", s.frameStart).put("frameEnd", s.frameEnd).put("fps", s.fps)
+-            .put("worldColor", fa(s.worldColor)).put("worldStrength", s.worldStrength.toDouble())
++            .put("world22",s.world22.json()).put("worldColor", fa(s.worldColor)).put("worldStrength", s.worldStrength.toDouble())
+             .put("resX", s.resX).put("resY", s.resY).put("resPercent", s.resPercent).put("viewLayer", s.viewLayer)
+             .put("annotations", ann).put("measures", mea).put("texts", JSONArray().also { ta -> s.texts.forEach { ta.put(JSONObject().put("name", it.name).put("body", it.body).put("useModule", it.useModule)) } }).put("gravity", v3(s.gravityVector)).put("useGravity",s.useGravity).put("substeps", s.substeps).put("rigidbodyWorld", PhysicsIO.worldToJson(s))
+             .put("cameraId", s.cameraId).put("filmTransparent", s.filmTransparent).put("renderSamples", s.renderSamples).put("exposure", s.exposure.toDouble())
+@@ -344,6 +344,7 @@
+         s.viewTransform = j.optString("viewTransform", "AgX"); s.look = j.optString("look", "None"); s.displayGamma = j.optDouble("displayGamma", 1.0).toFloat(); s.worldUseSky = j.optBoolean("worldUseSky", false)
+         j.optJSONObject("sky")?.let { s.sky = skyFromJson(it) }; s.softShadows = j.optBoolean("softShadows", true); s.outputName = j.optString("outputName", "render")
+         s.useCompositor = j.optBoolean("useCompositor", false); j.optJSONObject("compositor")?.let { s.compositor = treeFromJson(it) }
++        j.optJSONObject("world22")?.let{s.world22.read(it)}
+         s.worldColor = rfa(j.optJSONArray("worldColor"), s.worldColor); s.worldStrength = j.optDouble("worldStrength", 1.0).toFloat()
+         s.resX = j.optInt("resX", 1920); s.resY = j.optInt("resY", 1080); s.resPercent = j.optInt("resPercent", 50); s.viewLayer = j.optString("viewLayer", "ViewLayer")
+         j.optJSONArray("annotations")?.let { a -> for (i in 0 until a.length()) { val st = a.getJSONArray(i); s.annotations.add(ArrayList((0 until st.length()).map { rv3(st.getJSONArray(it)) })) } }
+diff -urN before22/app/src/main/java/com/bms/studio/core/PropertyCopy.kt current/app/src/main/java/com/bms/studio/core/PropertyCopy.kt
+--- before22/app/src/main/java/com/bms/studio/core/PropertyCopy.kt	2026-12-28 11:38:14.897894837 +0000
++++ current/app/src/main/java/com/bms/studio/core/PropertyCopy.kt	2026-12-29 01:38:30.669464490 +0000
+@@ -30,7 +30,7 @@
+                 b.jpeg=a.jpeg;b.quality=a.quality;b.movie=a.movie;b.bitrate=a.bitrate
+             }
+             "World"->{
+-                dst.worldColor=src.worldColor.clone();dst.worldStrength=src.worldStrength;dst.worldUseSky=src.worldUseSky
++                dst.world22.read(src.world22.json());dst.worldColor=src.worldColor.clone();dst.worldStrength=src.worldStrength;dst.worldUseSky=src.worldUseSky
+                 dst.sky=src.sky.copy(sunDirection=src.sky.sunDirection.clone());b.hdr=a.hdr;b.environment=a.environment;b.rotation=a.rotation
+             }
+             "Scene"->{dst.gravityVector=src.gravityVector;dst.useGravity=src.useGravity;dst.substeps=src.substeps;b.unit=a.unit;b.controls.units(a.controls);dst.phys.clear()}
+diff -urN before22/app/src/main/java/com/bms/studio/core/Radiance6.kt current/app/src/main/java/com/bms/studio/core/Radiance6.kt
+--- before22/app/src/main/java/com/bms/studio/core/Radiance6.kt	2026-12-28 11:38:14.890739339 +0000
++++ current/app/src/main/java/com/bms/studio/core/Radiance6.kt	2026-12-29 01:39:22.399862211 +0000
+@@ -3,20 +3,30 @@
+ import kotlin.math.*
+ 
+ /** Standard top-down Radiance RGBE panoramas, flat or per-channel RLE. */
+-class Radiance6 private constructor(val width:Int,val height:Int,private val data:ByteArray){
++class Radiance6 internal constructor(val width:Int,val height:Int,private val data:ByteArray,private val pixels22:FloatArray?=null){
+     fun sample(x:Float,y:Float,z:Float,angle:Float,energy:Float,rgb:FloatArray){
+         val u=.5+atan2(y,x)/(2*PI)+angle/360.0
+         val col=((u-floor(u))*width).toInt().coerceIn(0,width-1)
+         val row=(acos(z.coerceIn(-1f,1f))/PI*height).toInt().coerceIn(0,height-1)
++        if(pixels22!=null){rgb.fill(0f,0,3);add22(col,row,energy,rgb);return}
+         val p=(row*width+col)*4
+         val exp=data[p+3].toInt() and 255
+         val f=if(exp==0)0f else Math.scalb(energy,exp-136)
+         for(k in 0..2)rgb[k]=(data[p+k].toInt() and 255)*f
+     }
++    internal fun add22(x:Int,y:Int,weight:Float,out:FloatArray){
++        if(pixels22!=null){for(k in 0..2)out[k]+=pixels22[(y*width+x)*3+k]*weight;return}
++        val i=(y*width+x)*4
++        val e=data[i+3].toInt() and 255
++        if(e==0)return
++        val f=Math.scalb(weight,e-136)
++        for(k in 0..2)out[k]+=(data[i+k].toInt() and 255)*f
++    }
+     companion object {
+         const val MAX_BYTES=12*1024*1024
+         fun decode(bytes:ByteArray):Radiance6{
+             require(bytes.size in 12..MAX_BYTES){"Choose an HDR up to 12 MB"}
++            if(bytes[0].toInt()==118 && bytes[1].toInt()==47)return Exr22.read(bytes)
+             var pos=0
+             fun byte():Int{require(pos<bytes.size){"Truncated HDR"};return bytes[pos++].toInt() and 255}
+             fun line():String{
+diff -urN before22/app/src/main/java/com/bms/studio/core/Scene.kt current/app/src/main/java/com/bms/studio/core/Scene.kt
+--- before22/app/src/main/java/com/bms/studio/core/Scene.kt	2026-12-28 23:39:39.925861681 +0000
++++ current/app/src/main/java/com/bms/studio/core/Scene.kt	2026-12-29 01:38:30.669075188 +0000
+@@ -239,6 +239,7 @@
+     var activeId = 0L
+     var cursor = Vec3.ZERO
+     var frame = 1; var frameStart = 1; var frameEnd = 250; var fps = 24
++    val world22=World22()
+     var worldColor = floatArrayOf(0.05f, 0.05f, 0.05f)
+     var worldStrength = 1f
+     var resX = 1920; var resY = 1080; var resPercent = 50
+diff -urN before22/app/src/main/java/com/bms/studio/core/World22.kt current/app/src/main/java/com/bms/studio/core/World22.kt
+--- before22/app/src/main/java/com/bms/studio/core/World22.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/World22.kt	2026-12-29 01:38:30.668340539 +0000
+@@ -0,0 +1,276 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++
++import com.bms.studio.core.render.SkyModel
++import kotlin.math.*
++import org.json.JSONArray
++import org.json.JSONObject
++
++enum class WorldKind22(val label:String,val inputs:Int=0){
++    COLOR("RGB"),ENV("Environment Texture"),SKY("Sky Texture"),GRADIENT("Gradient Texture"),
++    NOISE("Noise Texture"),BACKGROUND("Background",1),MIX("Mix Shader",2),ADD("Add Shader",2),
++    CAMERA("Light Path · Is Camera Ray",2),TINT("Multiply",1),GAMMA("Gamma",1),INVERT("Invert",1)
++}
++
++private fun color22(j:JSONObject,k:String,default:FloatArray):FloatArray{
++    val a=j.optJSONArray(k)?:return default
++    return FloatArray(3){a.optDouble(it,default[it].toDouble()).toFloat().coerceIn(0f,65504f)}
++}
++private fun array22(c:FloatArray)=JSONArray().apply{c.forEach{put(it.toDouble())}}
++
++class WorldNode22(val id:Int,val kind:WorldKind22){
++    var a=0
++    var b=0
++    var muted=false
++    var factor=when(kind){WorldKind22.MIX->.5f;WorldKind22.NOISE->5f;else->1f}
++    var color=if(kind==WorldKind22.GRADIENT)floatArrayOf(.08f,.22f,.55f) else floatArrayOf(1f,1f,1f)
++    var image=0L
++    var angle=0f
++    fun json()=JSONObject().put("id",id).put("kind",kind.name).put("a",a).put("b",b)
++        .put("mute",muted).put("factor",factor.toDouble()).put("color",array22(color))
++        .put("image",image).put("angle",angle.toDouble())
++}
++
++/** Acyclic scene-linear graph. Input zero is the scene's flat world color. */
++class World22{
++    var name="World"
++    var useNodes=false
++    var output=0
++    var visible=15
++    var projection=0
++    var interpolation=0
++    var tilt=0f
++    var roll=0f
++    var display:FloatArray?=null
++    var density=0f
++    var volume=floatArrayOf(.6f,.7f,.8f)
++    var distance=100f
++    val nodes=ArrayList<WorldNode22>()
++    val keys=java.util.TreeMap<Int,FloatArray>()
++    val props=linkedMapOf<String,Float>()
++    fun node(id:Int)=nodes.firstOrNull{it.id==id}
++    fun add(k:WorldKind22):WorldNode22{
++        require(nodes.size<32){"Maximum 32 world nodes"}
++        val n=WorldNode22((nodes.maxOfOrNull{it.id}?:0)+1,k)
++        if(k.inputs>0)n.a=output
++        nodes.add(n);output=n.id
++        return n
++    }
++    fun remove(n:WorldNode22){
++        val next=if(n.kind.inputs>0)n.a else 0
++        nodes.remove(n)
++        for(other in nodes){if(other.a==n.id)other.a=next;if(other.b==n.id)other.b=next}
++        if(output==n.id)output=next
++    }
++    fun order():List<WorldNode22>{
++        val ordered=ArrayList<WorldNode22>()
++        val visiting=hashSetOf<Int>()
++        fun visit(id:Int){
++            if(id==0)return
++            val n=requireNotNull(node(id)){"Missing world node"}
++            if(n in ordered)return
++            require(visiting.add(id)){"Circular world link"}
++            if(n.kind.inputs>0)visit(n.a)
++            if(n.kind.inputs>1)visit(n.b)
++            visiting.remove(id);ordered.add(n)
++        }
++        visit(output)
++        val active=ordered.toList()
++        for(n in nodes)visit(n.id)
++        return active
++    }
++    fun connect(n:WorldNode22,second:Boolean,id:Int):Boolean{
++        val old=if(second)n.b else n.a
++        if(second)n.b=id else n.a=id
++        return try{order();true}catch(e:IllegalArgumentException){if(second)n.b=old else n.a=old;false}
++    }
++    fun setup(s:Scene,type:Int){
++        nodes.clear();output=0;useNodes=true
++        when(type){
++            1->add(WorldKind22.ENV)
++            2->add(WorldKind22.SKY)
++            3->{
++                val env=add(WorldKind22.ENV)
++                val sky=add(WorldKind22.SKY)
++                add(WorldKind22.MIX).apply{a=env.id;b=sky.id}
++            }
++            4->{val env=add(WorldKind22.ENV);add(WorldKind22.CAMERA).apply{a=env.id;b=0}}
++            5->add(WorldKind22.GRADIENT)
++            6->{add(WorldKind22.NOISE);add(WorldKind22.TINT).color=s.worldColor.clone()}
++        }
++        add(WorldKind22.BACKGROUND)
++    }
++    fun capture(s:Scene)=floatArrayOf(s.worldStrength,s.output6.rotation,s.sky.sunElevation,s.sky.sunRotation,*s.worldColor.copyOf(3))
++    fun values(s:Scene):FloatArray{
++        if(keys.isEmpty())return capture(s)
++        val lo=keys.floorEntry(s.frame)?:keys.firstEntry()!!
++        val hi=keys.ceilingEntry(s.frame)?:keys.lastEntry()!!
++        if(lo.key==hi.key)return lo.value.clone()
++        val f=(s.frame-lo.key).toFloat()/(hi.key-lo.key)
++        return FloatArray(7){lo.value[it]+(hi.value[it]-lo.value[it])*f}
++    }
++    fun json()=JSONObject().put("name",name).put("nodes",JSONArray().apply{nodes.forEach{put(it.json())}})
++        .put("enabled",useNodes).put("output",output).put("visibility",visible)
++        .put("projection",projection).put("filter",interpolation).put("tilt",tilt.toDouble()).put("roll",roll.toDouble())
++        .put("density",density.toDouble()).put("volume",array22(volume)).put("distance",distance.toDouble())
++        .put("display",display?.let{array22(it)}).put("keys",JSONObject().also{j->keys.forEach{(k,v)->j.put(k.toString(),array22(v))}})
++        .put("props",JSONObject().also{j->props.forEach{(k,v)->j.put(k,v.toDouble())}})
++    fun read(j:JSONObject){
++        name=j.optString("name","World")
++        useNodes=j.optBoolean("enabled");output=j.optInt("output");visible=j.optInt("visibility",15)
++        projection=j.optInt("projection");interpolation=j.optInt("filter")
++        tilt=j.optDouble("tilt",0.0).toFloat();roll=j.optDouble("roll",0.0).toFloat()
++        density=j.optDouble("density",0.0).toFloat().coerceIn(0f,100f)
++        volume=color22(j,"volume",volume);distance=j.optDouble("distance",100.0).toFloat().coerceIn(0f,100000f)
++        display=if(j.has("display"))color22(j,"display",FloatArray(3)) else null
++        keys.clear();props.clear()
++        j.optJSONObject("keys")?.let{v->v.keys().forEach{k->
++            val a=v.optJSONArray(k)
++            if(a!=null && a.length()==7)k.toIntOrNull()?.let{keys[it]=FloatArray(7){i->a.optDouble(i,0.0).toFloat()}}
++        }}
++        j.optJSONObject("props")?.let{v->v.keys().forEach{k->props[k]=v.optDouble(k,0.0).toFloat()}}
++        nodes.clear()
++        j.optJSONArray("nodes")?.let{arr->
++            for(i in 0 until min(32,arr.length())){
++                val v=arr.optJSONObject(i)?:continue
++                val id=v.optInt("id")
++                val k=WorldKind22.values().firstOrNull{it.name==v.optString("kind")}?:continue
++                if(id !in 1..1000000 || node(id)!=null)continue
++                nodes.add(WorldNode22(id,k).apply{
++                    a=v.optInt("a");b=v.optInt("b");muted=v.optBoolean("mute")
++                    color=color22(v,"color",color);image=v.optLong("image")
++                    factor=v.optDouble("factor",1.0).toFloat().coerceIn(0f,10000f)
++                    angle=v.optDouble("angle",0.0).toFloat()
++                })
++            }
++        }
++        if(runCatching{order()}.isFailure){nodes.clear();output=0;useNodes=false}
++    }
++    fun mapped(s:Scene)=useNodes || s.worldUseSky || s.output6.hdr.isNotEmpty() || s.output6.environment!=0L || keys.isNotEmpty() || visible!=15 || density>0
++    fun key(s:Scene)=listOf(s.sky.key(),s.worldUseSky,s.worldColor.contentHashCode(),s.worldStrength,
++        s.output6.rotation,System.identityHashCode(s.output6.hdr),s.output6.environment,ImageLib.get(s.output6.environment)?.version,
++        if(keys.isEmpty())0 else s.frame,json().toString(),nodes.map{ImageLib.get(it.image)?.version}).joinToString("|")
++}
++
++class WorldEval22(s:Scene){
++    private val config=World22().apply{read(s.world22.json())}
++    private val values=config.values(s)
++    val strength=values[0].coerceAtLeast(0f)
++    private val base=values.copyOfRange(4,7)
++    private val graph=if(config.useNodes)config.order() else emptyList()
++    private val oldSky=s.worldUseSky
++    private val defaultMap=s.output6.environment
++    private val legacy=!config.useNodes && config.interpolation==0 && config.projection==0 && config.tilt==0f && config.roll==0f
++    private val hdr=if(!config.useNodes || graph.any{it.kind==WorldKind22.ENV && it.image==0L})
++        s.output6.hdr.takeIf{it.isNotEmpty()}?.let{runCatching{Radiance6.decode(ImageLib.unb64(it))}.getOrNull()} else null
++    private val maps=(graph.map{it.image}+defaultMap).filter{it!=0L}.distinct().associateWith{ImageLib.pixels(it)}
++    private val sky=if((!config.useNodes && oldSky) || graph.any{it.kind==WorldKind22.SKY})
++        SkyModel.compile(s.sky.copy(sunElevation=values[2],sunRotation=values[3],sunDirection=s.sky.sunDirection.clone())) else null
++    private val rotate=M4.rotationEuler(Vec3(config.roll,config.tilt,values[1]))
++    private val indices=graph.mapIndexed{i,n->n.id to (i+1)*3}.toMap()
++    private val left=IntArray(graph.size){indices[graph[it].a]?:0}
++    private val right=IntArray(graph.size){indices[graph[it].b]?:0}
++    private val work=object:ThreadLocal<FloatArray>(){override fun initialValue()=FloatArray(3*graph.size+3)}
++    val split=config.density>0 || config.visible and 1==0 || config.visible and 4==0 || graph.any{it.kind==WorldKind22.CAMERA}
++    private fun env(x:Float,y:Float,z:Float,image:Long,angle:Float,out:FloatArray){
++        val map=maps[if(image==0L)defaultMap else image]
++        val hd=if(image==0L)hdr else null
++        if(hd==null && map==null){base.copyInto(out);return}
++        if(legacy){
++            if(hd!=null)hd.sample(x,y,z,values[1],1f,out)
++            else legacyMap.sample(map!!,x,y,z,out,1f)
++            return
++        }
++        val d=M4.transformDir(rotate,Vec3(x,y,z))
++        val u:Float;val v:Float
++        if(config.projection==1){
++            val r=2f*sqrt(d.x*d.x+(d.y-1)*(d.y-1)+d.z*d.z).coerceAtLeast(.000001f)
++            u=.5f+d.x/r;v=.5f-d.z/r
++        }else{
++            val phi=if(d.x==0f && d.y==0f)0f else atan2(d.y,d.x)
++            u=.5f-phi/6.2831853f-angle/360f;v=acos(d.z.coerceIn(-1f,1f))/3.14159265f
++        }
++        val w=hd?.width?:map!!.w;val h=hd?.height?:map!!.h
++        fun sample(ix:Int,iy:Int,weight:Float){
++            val col=if(config.projection==1)ix.coerceIn(0,w-1) else Math.floorMod(ix,w)
++            val row=iy.coerceIn(0,h-1)
++            if(hd!=null)hd.add22(col,row,weight,out)
++            else{
++                val pixel=map!!.argb[row*w+col]
++                for(k in 0..2)out[k]+=linear[(pixel ushr (16-8*k)) and 255]*weight
++            }
++        }
++        out.fill(0f,0,3)
++        if(config.interpolation==0){sample(floor(u*w).toInt(),floor(v*h).toInt(),1f);return}
++        val px=u*w-.5f;val py=v*h-.5f
++        val i=floor(px).toInt();val j=floor(py).toInt()
++        val a=px-i;val b=py-j
++        if(config.interpolation==1){
++            sample(i,j,(1-a)*(1-b));sample(i+1,j,a*(1-b));sample(i,j+1,(1-a)*b);sample(i+1,j+1,a*b)
++        }else for(dy in -1..2)for(dx in -1..2)sample(i+dx,j+dy,Texture20.cubic(dx-a)*Texture20.cubic(dy-b))
++    }
++    private val legacyMap=Output6().also{it.rotation=values[1]}
++    fun sample(x:Float,y:Float,z:Float,ray:Int,out:FloatArray){
++        if(config.visible and ray==0){out.fill(0f,0,3);return}
++        if(!config.useNodes){
++            if(hdr!=null || maps[defaultMap]!=null)env(x,y,z,0,0f,out)
++            else if(sky!=null)sky.eval(x,y,z,out) else base.copyInto(out)
++        }else{
++            val buf=work.get()!!
++            base.copyInto(buf)
++            for(i in graph.indices){
++                val n=graph[i];val a=left[i];val b=right[i];val dst=(i+1)*3
++                if(!n.muted)when(n.kind){
++                    WorldKind22.ENV->env(x,y,z,n.image,n.angle,out)
++                    WorldKind22.SKY->sky!!.eval(x,y,z,out)
++                    WorldKind22.NOISE->{
++                        val f=n.factor
++                        val q=com.bms.studio.core.tex.BlenderNoise.noiseTexture(x,y,z,f,2f,.5f,2f,0f,1f,0f)
++                        out.fill(q[0],0,3)
++                    }
++                    else->Unit
++                }
++                for(k in 0..2){
++                    val av=buf[a+k];val bv=buf[b+k]
++                    buf[dst+k]=if(n.muted)av else when(n.kind){
++                        WorldKind22.COLOR->n.color[k]
++                        WorldKind22.ENV,WorldKind22.SKY,WorldKind22.NOISE->out[k]
++                        WorldKind22.GRADIENT->base[k]+(n.color[k]-base[k])*(z*.5f+.5f)
++                        WorldKind22.BACKGROUND->av*n.factor
++                        WorldKind22.TINT->av*n.color[k]
++                        WorldKind22.MIX->av+(bv-av)*n.factor.coerceIn(0f,1f)
++                        WorldKind22.ADD->av+bv
++                        WorldKind22.CAMERA->if(ray==1)bv else av
++                        WorldKind22.GAMMA->max(0f,av).pow(n.factor)
++                        WorldKind22.INVERT->1f-av
++                    }
++                }
++            }
++            val last=indices[config.output]?:0
++            for(k in 0..2)out[k]=buf[last+k]
++        }
++        for(k in 0..2)out[k]=(out[k]*strength).coerceIn(0f,65504f)
++    }
++    fun fog(color:FloatArray,length:Float){
++        if(config.density<=0f)return
++        val f=exp(-config.density*min(length,config.distance))
++        for(k in 0..2)color[k]=color[k]*f+config.volume[k]*(1-f)
++    }
++    fun bake(w:Int,h:Int,ray:Int):FloatArray{
++        val data=FloatArray(w*h*3);val tmp=FloatArray(3)
++        for(j in 0 until h){
++            val theta=PI.toFloat()*(j+.5f)/h
++            val st=sin(theta)
++            for(i in 0 until w){
++                val phi=PI.toFloat()*(1f-2f*(i+.5f)/w)
++                sample(st*cos(phi),st*sin(phi),cos(theta),ray,tmp)
++                if(ray==1)fog(tmp,config.distance)
++                tmp.copyInto(data,3*(j*w+i),0,3)
++            }
++        }
++        return data
++    }
++    companion object{
++        private val linear=FloatArray(256){val x=it/255f;if(x<=.04045f)x/12.92f else ((x+.055f)/1.055f).pow(2.4f)}
++    }
++}
+diff -urN before22/app/src/main/java/com/bms/studio/core/render/PathTracer.kt current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt
+--- before22/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-28 11:38:14.884011275 +0000
++++ current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 01:38:30.671611632 +0000
+@@ -54,10 +54,7 @@
+     private val lights = ArrayList<Light>()
+ 
+     // world
+-    private var radiance6:Radiance6?=null
+-    private var environment6:ImageLib.Pixels?=null
+-    private var worldSky: SkyModel.Compiled? = null
+-    private val worldColor = FloatArray(3)
++    private lateinit var world22:WorldEval22
+ 
+     // camera
+     private val camPos = FloatArray(3); private val camX = FloatArray(3); private val camY = FloatArray(3); private val camZ = FloatArray(3)
+@@ -175,13 +172,7 @@
+         }
+     }
+ 
+-    private fun buildWorld() {
+-        val s = scene.worldStrength
+-        for (k in 0..2) worldColor[k] = scene.worldColor[k] * s
+-        radiance6=scene.output6.hdr.takeIf{it.isNotEmpty()}?.let{Radiance6.decode(ImageLib.unb64(it))}
+-        environment6=scene.output6.environment.takeIf{it!=0L}?.let{ImageLib.pixels(it)}
+-        worldSky = if (scene.worldUseSky) SkyModel.compile(scene.sky) else null
+-    }
++    private fun buildWorld(){world22=WorldEval22(scene)}
+ 
+     private fun buildCamera(w: Int, h: Int) {
+         val cam = scene.renderCamera()
+@@ -331,13 +322,14 @@
+         var tmin = tmin0; var tmax = tmax0
+         var tr = 1f; var tg = 1f; var tb = 1f
+         var bounce = 0; var nDiff = 0; var nGloss = 0; var nTrans = 0; var nTransp = 0
+-        var rayKind=1
++        var rayKind=1;var cameraDistance=Float.MAX_VALUE
+         var lastSingular = true; var cameraRay = true; var alpha = 0f
+         var dist = 0f // accumulated distance for bump footprint
+         val ctx = wk.ctx; val res = wk.res; val hit = wk.hit
+         while (true) {
+             val hitAny = bvh.intersect(ox, oy, oz, dx, dy, dz, tmin, tmax, hit, wk.stack,masks=masks,ray=rayKind)
+             val tHit = if (hitAny) hit.t else tmax
++            if(cameraRay && hitAny && cameraDistance==Float.MAX_VALUE)cameraDistance=tHit
+             // light objects (camera / after singular events)
+             if (lastSingular && lights.isNotEmpty()) {
+                 val le = wk.ev; le.fill(0f)
+@@ -346,7 +338,7 @@
+             }
+             if (!hitAny) {
+                 if (cameraRay && st.filmTransparent) break
+-                val bg = wk.sky; background(dx, dy, dz, bg)
++                val bg = wk.sky; world22.sample(dx,dy,dz,if(cameraRay)1 else rayKind,bg)
+                 addL(out, tr * bg[0], tg * bg[1], tb * bg[2], bounce, st, !cameraRay)
+                 if (cameraRay) alpha = 1f
+                 break
+@@ -413,6 +405,7 @@
+             dx = ndx; dy = ndy; dz = ndz; tmin = 0f; tmax = Float.MAX_VALUE
+             if (!isTransparentStep) dist = 0f
+         }
++        if(alpha>0f)world22.fog(out,cameraDistance)
+         val o = FloatArray(4); o[0] = out[0]; o[1] = out[1]; o[2] = out[2]; o[3] = alpha
+         return o
+     }
+@@ -425,13 +418,7 @@
+         out[0] += rr; out[1] += gg; out[2] += bb
+     }
+ 
+-    private fun background(dx: Float, dy: Float, dz: Float, out: FloatArray) {
+-        radiance6?.let{it.sample(dx,dy,dz,scene.output6.rotation,scene.worldStrength,out);return}
+-        environment6?.let{scene.output6.sample(it,dx,dy,dz,out,scene.worldStrength);return}
+-        val sky = worldSky
+-        if (sky != null) { sky.eval(dx, dy, dz, out); val s = scene.worldStrength; out[0] *= s; out[1] *= s; out[2] *= s }
+-        else { out[0] = worldColor[0]; out[1] = worldColor[1]; out[2] = worldColor[2] }
+-    }
++
+ 
+     private fun setupShading(c: ShadeCtx, h: Bvh.Hit, ox: Float, oy: Float, oz: Float, dx: Float, dy: Float, dz: Float, dist: Float, pixX: Float, pixY: Float) {
+         val p = h.prim; val b = p * 9; val u = h.u; val v = h.v; val w = 1f - u - v
+diff -urN before22/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before22/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 00:28:29.134140845 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 01:40:43.465254111 +0000
+@@ -484,7 +484,7 @@
+             "Output" to listOf("Output", "Resolution", "Frame Start", "Frame End", "FPS", "Format", "PNG", "Aspect", "Format", "Resolution Presets…", "Resolution", "Swap X / Y", "Resolution X", "Resolution Y", "Frame Rate", "Output", "File Name", "Image", "JPEG Quality", "Animation", "Bitrate", "Frame Range", "Frame Start", "End"),
+             "View Layer" to listOf("View Layer", "Passes", "AOV", "Z", "Normal", "Denoising", "View Layer", "Name", "Pass", "Transparent Film", "Collections"),
+             "Scene" to listOf("Scene","Temperature","Keying Set","Unit Scale","Unit System","Rotation","Mass","Time","Mute","Offset","Copy Settings","Custom Properties", "Units", "Gravity", "Rigid Body World", "Substeps", "Solver Iterations", "Active Camera", "Scene", "Name", "Length", "Gravity", "Camera", "MP4 Audio · Choose AAC / M4A…", "Remove Audio"),
+-            "World" to listOf("World", "Surface", "Background", "Sky", "Nishita", "Preetham", "Hosek", "HDRI", "Ambient", "Surface", "Strength", "Open HDRI · Radiance .hdr…", "Remove HDRI", "Panorama", "Open Panorama…", "Rotation", "Use Sky Texture", "Sky Type", "Sun Elevation", "Sun Rotation", "Sun Disc", "Sun Size", "Sun Intensity", "Altitude", "Air", "Aerosols", "Ozone", "Turbidity", "Ground Albedo"),
++            "World" to listOf("World", "World Nodes", "Use Nodes", "Ray Visibility", "Panorama", "Volume", "Environment Texture", "Animation", "Custom Properties", "Surface", "Background", "Sky", "Nishita", "Preetham", "Hosek", "HDRI", "Ambient", "Surface", "Strength", "Open HDRI · Radiance .hdr…", "Remove HDRI", "Panorama", "Open Panorama…", "Rotation", "Use Sky Texture", "Sky Type", "Sun Elevation", "Sun Rotation", "Sun Disc", "Sun Size", "Sun Intensity", "Altitude", "Air", "Aerosols", "Ozone", "Turbidity", "Ground Albedo"),
+             "Collection" to listOf("Collection","Instance Offset","Indirect Only","Parent","Custom Properties","Select Hierarchy","Link Selected Here", "Visibility", "Exclude", "Holdout", "Objects", "Collection", "Select Members", "Name", "Visible", "Show in Renders"),
+             "Object" to listOf("Object","Motion Paths","Delta Transform","Ray Visibility","Axes","Parent Bone","Rotation Mode","Instancing","Transform Locks","Bounds","In Front","Custom Properties","Driver","Keyframe", "Location", "Rotation", "Scale", "Transform", "Parent", "Delta", "Visibility", "Instancing", "Object", "Name", "Transform", "Location", "Rotation", "Scale", "Dimensions ", "◆ Insert / Replace Keyframe…", "Relations", "Collection", "Visibility", "Show in Viewports", "Show in Renders", "Selectable", "Viewport Display", "Wireframe", "Animation", "Delete Keyframe at Current Frame"),
+             "Modifiers" to listOf("Modifiers", "Subdivision", "Bevel", "Mirror", "Array", "Solidify", "Boolean", "Decimate", "Remesh", "Wave", "Build", "Mask", "Shrinkwrap", "Geometry Nodes", "Hook", "Laplacian Smooth", "Corrective Smooth"),
+@@ -540,7 +540,7 @@
+         }
+         trail.setTextColor(if(pinned)0xFFFFBC69.toInt() else T.TEXT_DIM)
+         val toolKey=if(current=="Tool")"${ed.paint.brush}|${System.identityHashCode(ed.paint.sculpt)}|${ed.paint.vpTool}|${ed.paint.wpMode}|${ed.paint.wpTool}|${ed.selectShape}|${ed.snapElement}|${ed.pivot}|${ed.orientation}" else ""
+-        val key = "${ed.paint.mode}|${ed.paint.texture21.mode}|${ed.paint.texture21.tool}|${collectionId()}|${ed.scene.useGravity}|${ed.scene.output6.unit}|${ed.scene.output6.controls.radians}|$toolKey|$pinned|${ed.scene.activeId}|${ed.workspace}|${System.identityHashCode(ed.scene)}|${System.identityHashCode(a)}|${ed.activeCollectionId()}|${a?.name}|${ed.scene.output6.hdr.isNotEmpty()}|${ed.scene.output6.environment}|${ed.scene.output6.controls.audioKey}|$current|${a?.id}|${a?.type}|${a?.light?.type}|${ed.tool}|${ed.scene.collections.size}|${ed.scene.objects.size}|${a?.modifiers?.joinToString { it.type.name + it.expanded + it.name + it.show + it.showEdit + it["hair"] }}|${ed.sceneIndex}|${ed.curveEdit.active}|${ed.edit.active}|${a?.activeMat}|${a?.materials?.size}|${a?.material?.let { System.identityHashCode(it) }}|${a?.material?.useNodes}|${ImageLib.images.size}|${a?.constraints?.joinToString { it.type.name + it.target }}|${a?.mesh?.groups?.size}|${a?.mesh?.activeGroup}|${a?.armature?.activeBone}|${a?.armature?.bones?.size}|${ed.arm.mode}|${ed.paint.mode}|${a?.rigidBody?.type}|${a?.rigidBody?.shape}|${a?.rbConstraint?.type}|${a?.field?.type}|${a?.collision != null}|${ed.scene.phys.baked}"
++        val key = "${if(current=="World")ed.scene.world22.useNodes else false}|${ed.paint.mode}|${ed.paint.texture21.mode}|${ed.paint.texture21.tool}|${collectionId()}|${ed.scene.useGravity}|${ed.scene.output6.unit}|${ed.scene.output6.controls.radians}|$toolKey|$pinned|${ed.scene.activeId}|${ed.workspace}|${System.identityHashCode(ed.scene)}|${System.identityHashCode(a)}|${ed.activeCollectionId()}|${a?.name}|${ed.scene.output6.hdr.isNotEmpty()}|${ed.scene.output6.environment}|${ed.scene.output6.controls.audioKey}|$current|${a?.id}|${a?.type}|${a?.light?.type}|${ed.tool}|${ed.scene.collections.size}|${ed.scene.objects.size}|${a?.modifiers?.joinToString { it.type.name + it.expanded + it.name + it.show + it.showEdit + it["hair"] }}|${ed.sceneIndex}|${ed.curveEdit.active}|${ed.edit.active}|${a?.activeMat}|${a?.materials?.size}|${a?.material?.let { System.identityHashCode(it) }}|${a?.material?.useNodes}|${ImageLib.images.size}|${a?.constraints?.joinToString { it.type.name + it.target }}|${a?.mesh?.groups?.size}|${a?.mesh?.activeGroup}|${a?.armature?.activeBone}|${a?.armature?.bones?.size}|${ed.arm.mode}|${ed.paint.mode}|${a?.rigidBody?.type}|${a?.rigidBody?.shape}|${a?.rbConstraint?.type}|${a?.field?.type}|${a?.collision != null}|${ed.scene.phys.baked}"
+         if (key != builtKey) { builtKey = key; rebuild() } else {diamonds.forEach{it()};invalidateAll(content)}
+     }
+     private fun invalidateAll(v: View) { v.invalidate(); if (v is ViewGroup) for (i in 0 until v.childCount) invalidateAll(v.getChildAt(i)) }
+@@ -1951,6 +1951,191 @@
+         }
+         customPanel(null,c)
+     }
++    private fun worldPanel22(){
++        val scene=ed.scene
++        val w=scene.world22
++        val out=scene.output6
++        val maps=ImageLib.images.values.toList()
++        fun update(title:String,action:()->Unit){
++            ed.pushUndo(title);action();builtKey="";ed.changed("scene");refresh()
++        }
++        section("World"){p->
++            textRow(p,"Name",{w.name}){w.name=it}
++            check(p,"Use Nodes",{w.useNodes}){enabled->
++                if(enabled && w.nodes.isEmpty())w.setup(scene,when{
++                    out.hdr.isNotEmpty() || out.environment!=0L->1
++                    scene.worldUseSky->2
++                    else->0
++                })
++                w.useNodes=enabled;builtKey=""
++            }
++            button(p,"View in Rendered Mode"){ed.shading=Shading.RENDERED;ed.changed("view")}
++            val image=ImageView(context).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="World panorama"}
++            p.addView(image,LayoutParams(-1,T.dp(115)))
++            fun preview(){
++                val copy=Scene()
++                PropertyCopy("World",scene,null).applyTo(copy,null)
++                copy.frame=scene.frame
++                PreviewWorker19.pool.execute{
++                    val bitmap=runCatching{
++                        val data=WorldEval22(copy).bake(240,120,1)
++                        val pixels=IntArray(240*120){i->
++                            var c=-16777216
++                            for(k in 0..2){
++                                val f=data[i*3+k]
++                                c=c or ((255*Math.pow((f/(f+1)).toDouble(),.454545)).toInt() shl (16-8*k))
++                            };c
++                        }
++                        android.graphics.Bitmap.createBitmap(pixels,240,120,android.graphics.Bitmap.Config.ARGB_8888)
++                    }.getOrNull()
++                    image.post{if(image.isAttachedToWindow && bitmap!=null)image.setImageBitmap(bitmap)}
++                }
++            }
++            image.postDelayed({if(image.isShown)preview()},160)
++            button(p,"Refresh Preview"){preview()}
++        }
++        section("Surface"){p->
++            p.addView(ColorRow(context,"Background",{scene.worldColor}){c->update("World Color"){scene.worldColor=c.copyOf(3)}})
++            num(p,"Strength",{scene.worldStrength},{scene.worldStrength=it},.05f,0f)
++            if(w.keys.isNotEmpty())label(p,"Keyframes control strength, color, rotation and sun angles. Update the key after editing.")
++            if(!w.useNodes)check(p,"Use Sky Texture",{scene.worldUseSky}){scene.worldUseSky=it}
++            if(!w.useNodes && (out.hdr.isNotEmpty() || out.environment!=0L))label(p,"Environment takes priority over sky. Clear it to see the sky.")
++        }
++        section("Environment Texture"){p->
++            button(p,"Open HDRI · HDR / EXR…"){
++                val intent=android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)}
++                (context as? android.app.Activity)?.startActivityForResult(intent,6171)
++            }
++            if(out.hdr.isNotEmpty()){
++                label(p,"Packed HDRI · ${out.hdr.length*3/4096} KB")
++                button(p,"Save HDRI…"){
++                    val bytes=ImageLib.unb64(out.hdr)
++                    onFile15?.invoke(if(bytes.firstOrNull()?.toInt()==118)"Environment.exr" else "Environment.hdr",bytes,{})
++                }
++            }
++            choice(p,"Panorama",listOf("None")+maps.map{it.name},{maps.indexOfFirst{it.id==out.environment}+1}){
++                out.hdr="";out.environment=maps.getOrNull(it-1)?.id?:0L
++            }
++            button(p,"Open Panorama…"){onPickImage?.invoke{id->if(id!=0L && ed.scene===scene)update("Open Panorama"){out.hdr="";out.environment=id}}}
++            button(p,"Clear Environment"){update("Clear Environment"){out.hdr="";out.environment=0L}}
++            choice(p,"Projection",listOf("Equirectangular","Mirror Ball"),{w.projection}){w.projection=it}
++            choice(p,"Interpolation",listOf("Closest","Linear","Cubic"),{w.interpolation}){w.interpolation=it}
++            num(p,"Rotation Z",{out.rotation},{out.rotation=it},1f,-360f,360f,suffix="°")
++            num(p,"Rotation X",{w.roll},{w.roll=it},1f,-360f,360f,suffix="°")
++            num(p,"Rotation Y",{w.tilt},{w.tilt=it},1f,-360f,360f,suffix="°")
++            button(p,"Reset Mapping"){update("Reset Mapping"){w.roll=0f;w.tilt=0f;out.rotation=0f}}
++            label(p,"HDR up to 12 MB and 2,097,152 pixels. EXR supports RGB scanlines with ZIP, ZIPS or no compression.")
++            if(w.useNodes && w.order().none{it.kind==WorldKind22.ENV})label(p,"Connect Environment Texture to World Output to use this panorama.")
++        }
++        worldSky22(scene)
++        section("World Nodes"){p->
++            val presets=listOf("Background","Environment Texture","Sky Texture","Mix HDRI and Sky","HDRI Lighting / Flat Camera","Horizon Gradient","Noise")
++            button(p,"New Node Setup…"){
++                Dialogs.choice(context,"World Nodes",presets){i->
++                    fun applyPreset()=update("World Node Setup"){
++                        w.setup(scene,i);w.interpolation=1
++                    }
++                    if(w.nodes.isEmpty())applyPreset()
++                    else Dialogs.confirm(context,"Replace World Nodes","Use "+presets[i]+" and replace the current graph?"){applyPreset()}
++                }
++            }
++            if(!w.useNodes){label(p,"Enable Use Nodes to edit the graph.");return@section}
++            val types=WorldKind22.values()
++            button(p,"Add Node…"){
++                if(w.nodes.size>=32)toast("Maximum 32 nodes")
++                else Dialogs.choice(context,"Add World Node",types.map{it.label}){i->update("Add World Node"){w.add(types[i])}}
++            }
++            choice(p,"World Output",listOf("World Color")+w.nodes.map{"#"+it.id+" "+it.kind.label},{w.nodes.indexOfFirst{it.id==w.output}+1}){
++                w.output=w.nodes.getOrNull(it-1)?.id?:0
++            }
++            label(p,"Active: "+w.order().joinToString("  ·  "){"#"+it.id+" "+it.kind.label})
++        }
++        if(w.useNodes)for(n in w.nodes.asReversed())section("#"+n.id+" "+n.kind.label,n.id==w.output){p->
++            val sources=w.nodes.filter{it!==n}
++            for(i in 0 until n.kind.inputs){
++                val title=if(n.kind==WorldKind22.CAMERA)if(i==0)"Lighting" else "Camera" else if(i==0)"Input A" else "Input B"
++                choice(p,title,listOf("World Color")+sources.map{"#"+it.id+" "+it.kind.label},{sources.indexOfFirst{it.id==(if(i==0)n.a else n.b)}+1}){
++                    if(!w.connect(n,i==1,sources.getOrNull(it-1)?.id?:0))toast("Circular link rejected")
++                }
++            }
++            when(n.kind){
++                WorldKind22.COLOR,WorldKind22.TINT,WorldKind22.GRADIENT->
++                    p.addView(ColorRow(context,"Color",{n.color}){c->update("Node Color"){n.color=c.copyOf(3)}})
++                WorldKind22.ENV->{
++                    choice(p,"Source",listOf("Scene Environment")+maps.map{it.name},{maps.indexOfFirst{it.id==n.image}+1}){n.image=maps.getOrNull(it-1)?.id?:0L}
++                    if(w.projection==0)num(p,"Rotation",{n.angle},{n.angle=it},1f,-360f,360f,suffix="°")
++                }
++                WorldKind22.SKY->label(p,"Uses the Sky Texture settings above.")
++                WorldKind22.BACKGROUND,WorldKind22.NOISE,WorldKind22.GAMMA,WorldKind22.MIX->{
++                    val param=when(n.kind){WorldKind22.BACKGROUND->"Strength";WorldKind22.NOISE->"Scale";WorldKind22.GAMMA->"Gamma";else->"Factor"}
++                    num(p,param,{n.factor},{n.factor=it},.02f,0f,if(n.kind==WorldKind22.MIX)1f else 10000f)
++                }
++                else->Unit
++            }
++            check(p,"Mute",{n.muted}){n.muted=it}
++            button(p,"Connect to World Output"){update("World Output"){w.output=n.id}}
++            button(p,"Remove Node"){update("Remove World Node"){w.remove(n)}}
++        }
++        section("Ray Visibility",false){p->
++            for((i,title) in listOf("Camera","Diffuse","Glossy","Transmission").withIndex()){
++                val bit=1 shl i
++                check(p,title,{w.visible and bit!=0}){w.visible=if(it)w.visible or bit else w.visible and bit.inv()}
++            }
++            label(p,"Path Tracer evaluates all four ray types.")
++        }
++        section("Volume · Distance Fog",false){p->
++            num(p,"Density",{w.density},{w.density=it},.001f,0f,100f)
++            num(p,"Maximum Distance",{w.distance},{w.distance=it},1f,0f,100000f)
++            p.addView(ColorRow(context,"Fog Color",{w.volume}){c->update("Fog Color"){w.volume=c.copyOf(3)}})
++            label(p,"The Path Tracer uses distance to the first surface. The viewport previews fog on the background.")
++        }
++        section("Viewport Display",false){p->
++            p.addView(ColorRow(context,"Solid Background",{w.display?:scene.worldColor}){c->update("Solid Background"){w.display=c.copyOf(3)}})
++            button(p,"Reset Viewport Color"){update("Reset Viewport Color"){w.display=null}}
++        }
++        section("Animation",false){p->
++            label(p,"Frame "+scene.frame+" · "+w.keys.size+" world keys")
++            button(p,"Insert / Update Keyframe"){update("World Key"){w.keys[scene.frame]=w.capture(scene)}}
++            button(p,"Load Evaluated Values"){update("Load World Values"){
++                val v=w.values(scene);scene.worldStrength=v[0];out.rotation=v[1];scene.sky.sunElevation=v[2];scene.sky.sunRotation=v[3];scene.worldColor=v.copyOfRange(4,7)
++            }}
++            for(frame in w.keys.keys.toList())button(p,"Remove Key · "+frame){update("Remove World Key"){w.keys.remove(frame)}}
++        }
++        section("Custom Properties",false){p->
++            for(key in w.props.keys.toList()){
++                num(p,key,{w.props[key]?:0f},{w.props[key]=it})
++                button(p,"Remove "+key){update("Remove Property"){w.props.remove(key)}}
++            }
++            button(p,"New Property…"){Dialogs.text(context,"World Property","value"){k->
++                if(k.isNotBlank() && k !in w.props)update("World Property"){w.props[k]=0f}
++            }}
++        }
++    }
++
++    private fun worldSky22(scene:Scene){
++        section("Sky Texture",false){p->
++                val sk = scene.sky
++                choice(p, "Sky Type", listOf("Preetham", "Hosek / Wilkie", "Nishita · Single Scattering", "Nishita · Multiple Scattering"), { sk.type.coerceIn(0, 3) }) { sk.type = it }
++                for(i in 0..2)num(p,"Sun Direction "+"XYZ"[i],{sk.sunDirection[i]},{sk.sunDirection[i]=it},.01f,-1f,1f)
++                label(p,"Preetham and Hosek use Sun Direction. Nishita uses Elevation and Rotation.")
++                num(p, "Sun Elevation", { Math.toDegrees(sk.sunElevation.toDouble()).toFloat() }, { sk.sunElevation = Math.toRadians(it.toDouble()).toFloat() }, 1f, -90f, 90f, 1, "°")
++                num(p, "Sun Rotation", { Math.toDegrees(sk.sunRotation.toDouble()).toFloat() }, { sk.sunRotation = Math.toRadians(it.toDouble()).toFloat() }, 1f, -360f, 360f, 1, "°")
++                check(p, "Sun Disc", { sk.sunDisc }) { sk.sunDisc = it }
++                num(p, "Sun Size", { Math.toDegrees(sk.sunSize.toDouble()).toFloat() }, { sk.sunSize = Math.toRadians(it.toDouble()).toFloat() }, 0.05f, 0f, 90f, 3, "°")
++                num(p, "Sun Intensity", { sk.sunIntensity }, { sk.sunIntensity = it.coerceAtLeast(0f) }, 0.1f, 0f)
++                num(p, "Altitude", { sk.altitude }, { sk.altitude = it.coerceIn(0f, 100000f) }, 10f, 0f, 100000f, 0, " m")
++                num(p, "Air", { sk.air }, { sk.air = it.coerceIn(0f, 10f) }, 0.1f, 0f, 10f)
++                num(p, "Aerosols", { sk.aerosol }, { sk.aerosol = it.coerceIn(0f, 10f) }, 0.1f, 0f, 10f)
++                num(p, "Ozone", { sk.ozone }, { sk.ozone = it.coerceIn(0f, 10f) }, 0.1f, 0f, 10f)
++                num(p, "Turbidity", { sk.turbidity }, { sk.turbidity = it.coerceIn(1f, 10f) }, 0.1f, 1f, 10f)
++                num(p, "Ground Albedo", { sk.groundAlbedo }, { sk.groundAlbedo = it.coerceIn(0f, 1f) }, 0.05f, 0f, 1f)
++                button(p,"Reset to Blender 4.3 Sky"){
++                    ed.pushUndo("Reset Sky")
++                    scene.sky=com.bms.studio.core.render.SkyModel.Settings(type=2,altitude=0f,sunSize=Math.toRadians(.545).toFloat())
++                    builtKey="";ed.changed("scene")
++                }
++        }
++    }
+     private fun buildTab() {
+         val out=ed.scene.output6
+         val t = tabs.first { it.name == current }
+@@ -2064,35 +2249,7 @@
+                 section("Collections"){p->for(c in ed.scene.collections)check(p,c.name,{!c.hideRender}){c.hideRender=!it}}
+             }
+             "Scene" -> scenePanel()
+-            "World" -> section("Surface") { p ->
+-                ColorRow(context, "Color", { ed.scene.worldColor }) { ed.pushUndo("World Color"); ed.scene.worldColor = it; ed.changed("scene") }.also { p.addView(it, LayoutParams(-1, -2)) }
+-                num(p, "Strength", { ed.scene.worldStrength }, { ed.scene.worldStrength = it.coerceAtLeast(0f) }, 0.05f, 0f)
+-                button(p,"Open HDRI · Radiance .hdr…"){
+-                    val intent=android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)}
+-                    (context as? android.app.Activity)?.startActivityForResult(intent,6171)
+-                }
+-                if(out.hdr.isNotEmpty())button(p,"Remove HDRI"){ed.pushUndo("Remove HDRI");out.hdr="";builtKey="";ed.changed("scene")}
+-                val maps=ImageLib.images.values.toList()
+-                choice(p,"Panorama",listOf("None")+maps.map{it.name},{maps.indexOfFirst{it.id==out.environment}+1}){out.hdr="";out.environment=maps.getOrNull(it-1)?.id?:0L}
+-                button(p,"Open Panorama…"){onPickImage?.invoke{id->if(id!=0L){ed.pushUndo("Panorama");out.hdr="";out.environment=id;builtKey="";ed.changed("scene")}}}
+-                num(p,"Rotation",{out.rotation},{out.rotation=it},5f,-360f,360f,1,"°")
+-                label(p,"Path Tracer uses a 2:1 HDR, PNG or JPEG panorama before Sky Texture. Raster uses the world color or sky.")
+-                check(p, "Use Sky Texture", { ed.scene.worldUseSky }) { ed.scene.worldUseSky = it }
+-                val sk = ed.scene.sky
+-                choice(p, "Sky Type", listOf("Preetham", "Hosek / Wilkie", "Single Scattering", "Multiple Scattering"), { sk.type.coerceIn(0, 3) }) { sk.type = it }
+-                num(p, "Sun Elevation", { Math.toDegrees(sk.sunElevation.toDouble()).toFloat() }, { sk.sunElevation = Math.toRadians(it.toDouble()).toFloat() }, 1f, -90f, 90f, 1, "°")
+-                num(p, "Sun Rotation", { Math.toDegrees(sk.sunRotation.toDouble()).toFloat() }, { sk.sunRotation = Math.toRadians(it.toDouble()).toFloat() }, 1f, -360f, 360f, 1, "°")
+-                check(p, "Sun Disc", { sk.sunDisc }) { sk.sunDisc = it }
+-                num(p, "Sun Size", { Math.toDegrees(sk.sunSize.toDouble()).toFloat() }, { sk.sunSize = Math.toRadians(it.toDouble()).toFloat() }, 0.05f, 0f, 90f, 3, "°")
+-                num(p, "Sun Intensity", { sk.sunIntensity }, { sk.sunIntensity = it.coerceAtLeast(0f) }, 0.1f, 0f)
+-                num(p, "Altitude", { sk.altitude }, { sk.altitude = it.coerceIn(0f, 100000f) }, 10f, 0f, 100000f, 0, " m")
+-                num(p, "Air", { sk.air }, { sk.air = it.coerceIn(0f, 10f) }, 0.1f, 0f, 10f)
+-                num(p, "Aerosols", { sk.aerosol }, { sk.aerosol = it.coerceIn(0f, 10f) }, 0.1f, 0f, 10f)
+-                num(p, "Ozone", { sk.ozone }, { sk.ozone = it.coerceIn(0f, 10f) }, 0.1f, 0f, 10f)
+-                num(p, "Turbidity", { sk.turbidity }, { sk.turbidity = it.coerceIn(1f, 10f) }, 0.1f, 1f, 10f)
+-                num(p, "Ground Albedo", { sk.groundAlbedo }, { sk.groundAlbedo = it.coerceIn(0f, 1f) }, 0.05f, 0f, 1f)
+-                label(p, "Sky models ported from Blender (Preetham, Hosek-Wilkie; Nishita single / multiple scattering). Sun direction = Preetham / Hosek; elevation, rotation and atmosphere = Nishita. Strength scales the sky.")
+-            }
++            "World" -> worldPanel22()
+             "Collection" -> collectionsPanel()
+             "Object" -> {
+                 if (a == null) { label(content, "No active object"); return }
+diff -urN before22/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt
+--- before22/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 00:26:29.106709970 +0000
++++ current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 01:38:30.672794511 +0000
+@@ -141,7 +141,7 @@
+ 
+     // ---- color management LUT + world background (Phase 13)
+     private var cmTex = 0; private var cmKey = ""; private val CM_N = 48
+-    private var skyTex = 0; private var skyKey = ""; private var skyProg = 0; private var skyVao = 0
++    private var cameraTex22=0;private var skyTex = 0; private var skyKey = ""; private var skyProg = 0; private var skyVao = 0
+     private var skyAvg = floatArrayOf(0f, 0f, 0f)
+     /** Uploads ColorManagement.bakeLut3D for the scene's view + look (re-baked when they change). */
+     private fun ensureCM(s: Scene) {
+@@ -158,24 +158,35 @@
+     }
+     /** Bakes the Sky Texture into a 512×256 equirect float texture (only when its settings change). */
+     private fun ensureSky(s: Scene) {
+-        val key = s.sky.key(); if (skyTex != 0 && key == skyKey) return
++        val key = s.world22.key(s); if (skyTex != 0 && key == skyKey) return
+         val w = 512; val h = 256
+-        val img = try { com.bms.studio.core.render.SkyModel.compile(s.sky).bakeEquirect(w, h) } catch (e: Exception) { FloatArray(w * h * 3) }
++        val world=WorldEval22(s)
++        val img=world.bake(w,h,4)
++        val diffuse=if((s.world22.visible and 2)==(s.world22.visible and 4)/2)img else world.bake(w,h,2)
++
+         var r = 0.0; var g = 0.0; var b = 0.0; var ws = 0.0
+         for (j in 0 until h) { val wt = kotlin.math.sin(Math.PI * (j + 0.5) / h); for (i in 0 until w) { val o = (j * w + i) * 3; // Bound solar outliers before diffuse integration.
+-            val weight = wt * min(1.0, 4.0 / maxOf(0.001f,img[o],img[o+1],img[o+2]).toDouble())
+-            r += img[o] * weight; g += img[o + 1] * weight; b += img[o + 2] * weight; ws += wt } }
++            val weight = wt * min(1.0, 4.0 / maxOf(0.001f,diffuse[o],diffuse[o+1],diffuse[o+2]).toDouble())
++            r += diffuse[o] * weight; g += diffuse[o + 1] * weight; b += diffuse[o + 2] * weight; ws += wt } }
+         skyAvg = floatArrayOf((r / ws).toFloat(), (g / ws).toFloat(), (b / ws).toFloat())
+-        if (skyTex == 0) { val t = IntArray(1); glGenTextures(1, t, 0); skyTex = t[0] }
+-        glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, skyTex)
+-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, w, h, 0, GL_RGB, GL_FLOAT, fb(img))
+-        glGenerateMipmap(GL_TEXTURE_2D)
+-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
++        fun upload22(id:Int,data:FloatArray):Int{
++            val handle=if(id!=0)id else IntArray(1).also{glGenTextures(1,it,0)}[0]
++            glActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_2D,handle)
++            glTexImage2D(GL_TEXTURE_2D,0,GL_RGB16F,w,h,0,GL_RGB,GL_FLOAT,fb(data))
++            glGenerateMipmap(GL_TEXTURE_2D)
++            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR)
++            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
++            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT)
++            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
++            return handle
++        }
++        skyTex=upload22(skyTex,img)
++        if(world.split)cameraTex22=upload22(cameraTex22,world.bake(w,h,1))
++        else if(cameraTex22!=0){glDeleteTextures(1,intArrayOf(cameraTex22),0);cameraTex22=0}
+         glActiveTexture(GL_TEXTURE0); skyKey = key
+     }
+     /** World ambient (flat colour or the sky's average radiance) × strength. */
+-    private fun worldAmbient(s: Scene): FloatArray = if (s.worldUseSky) { ensureSky(s); floatArrayOf(skyAvg[0] * s.worldStrength, skyAvg[1] * s.worldStrength, skyAvg[2] * s.worldStrength) }
++    private fun worldAmbient(s:Scene):FloatArray=if(s.world22.mapped(s)){ensureSky(s);skyAvg}
+         else floatArrayOf(s.worldColor[0] * s.worldStrength, s.worldColor[1] * s.worldStrength, s.worldColor[2] * s.worldStrength)
+     private fun setToneUniforms(prog: Int, s: Scene, on: Boolean) {
+         glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_3D, cmTex); glUniform1i(u(prog, "uCM"), 6)
+@@ -184,12 +195,12 @@
+     }
+     private fun drawBackground(c: ViewCamera, s: Scene) {
+         if (skyProg == 0) skyProg = program(ShaderSource.SKY_VS, ShaderSource.SKY_FS)
+-        if (s.worldUseSky) ensureSky(s)
++        if (s.world22.mapped(s)) ensureSky(s)
+         glUseProgram(skyProg); glDisable(GL_DEPTH_TEST); glDepthMask(false); glDisable(GL_BLEND)
+         glUniformMatrix4fv(u(skyProg, "uInvVP"), 1, false, c.invVp, 0)
+-        glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, skyTex); glUniform1i(u(skyProg, "uSky"), 7); glActiveTexture(GL_TEXTURE0)
+-        glUniform1i(u(skyProg, "uUseSky"), if (s.worldUseSky) 1 else 0); glUniform3fv(u(skyProg, "uFlat"), 1, floatArrayOf(s.worldColor[0] * s.worldStrength, s.worldColor[1] * s.worldStrength, s.worldColor[2] * s.worldStrength), 0)
+-        glUniform1f(u(skyProg, "uStrength"), s.worldStrength); glUniform1f(u(skyProg, "uExposure"), if (s.viewTransform == "Raw") 0f else s.exposure)
++        glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, if(cameraTex22!=0)cameraTex22 else skyTex); glUniform1i(u(skyProg, "uSky"), 7); glActiveTexture(GL_TEXTURE0)
++        glUniform1i(u(skyProg, "uUseSky"), if (s.world22.mapped(s)) 1 else 0); glUniform3fv(u(skyProg, "uFlat"), 1, floatArrayOf(s.worldColor[0] * s.worldStrength, s.worldColor[1] * s.worldStrength, s.worldColor[2] * s.worldStrength), 0)
++        glUniform1f(u(skyProg, "uStrength"), 1f); glUniform1f(u(skyProg, "uExposure"), if (s.viewTransform == "Raw") 0f else s.exposure)
+         setToneUniforms(skyProg, s, true)
+         if (skyVao == 0) { val v = IntArray(1); glGenVertexArrays(1, v, 0); skyVao = v[0] }
+         glBindVertexArray(skyVao); glDrawArrays(GL_TRIANGLES, 0, 3); glBindVertexArray(0)
+@@ -294,7 +305,7 @@
+         locations.clear(); activeTextures.clear(); activeMaterials.clear(); shaderStatus.clear()
+         cache.clear(); gridVbo = 0; gridPlaneBuilt = -1; shadowProg = 0; shadowTex = 0; shadowFbo = 0; shadowSize = 0
+         matProgs.clear(); progByCode.clear(); progErr.clear(); texCache.clear()
+-        cmTex = 0; cmKey = ""; skyTex = 0; skyKey = ""; skyProg = 0; skyVao = 0
++        cmTex = 0; cmKey = "";cameraTex22=0; skyTex = 0; skyKey = ""; skyProg = 0; skyVao = 0
+         meshProg = program(ShaderSource.MESH_VS, ShaderSource.meshFS()); lineProg = program(LINE_VS, LINE_FS); outProg = program(OUT_VS, OUT_FS)
+         val b = IntArray(1); glGenBuffers(1, b, 0); scratchVbo = b[0]
+     }
+@@ -736,7 +747,7 @@
+             c.sceneCamera?.let { c.renderAspect=if(forRender)0f else ed.scene.resX.toFloat()/max(1,ed.scene.resY);c.sceneCamWorld = ed.scene.worldMatrix(it) }
+             c.update()
+             val s = ed.scene
+-            val bg = if (shading == Shading.RENDERED) s.worldColor.map { min(1f, it * s.worldStrength * 1.2f + 0.02f) } else listOf(0.239f, 0.239f, 0.239f)
++            val bg = if (shading == Shading.RENDERED) s.worldColor.map { min(1f, it * s.worldStrength * 1.2f + 0.02f) } else if(shading==Shading.SOLID && s.world22.display!=null)s.world22.display!!.toList() else listOf(0.239f, 0.239f, 0.239f)
+             glClearColor(bg[0], bg[1], bg[2], if (transparent) 0f else 1f); glClearStencil(0)
+             glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT or GL_STENCIL_BUFFER_BIT)
+             serial++
+@@ -809,7 +820,7 @@
+             val mode = when (shading) { Shading.SOLID, Shading.WIREFRAME -> 0; Shading.MATERIAL -> 1; Shading.RENDERED -> 2 }
+             // Represent the atmospheric disc once, without adding a scene object.
+             val sky = s.sky
+-            val solar = mode==2 && s.worldUseSky && sky.type>=2 && sky.sunDisc &&
++            val solar = mode==2 && !s.world22.useNodes && s.world22.keys.isEmpty() && s.output6.hdr.isEmpty() && s.output6.environment==0L && s.worldUseSky && sky.type>=2 && sky.sunDisc &&
+                 sky.sunIntensity>0f && s.worldStrength>0f && sin(sky.sunElevation)>0f &&
+                 lights.size<8 && lights.none { it.light!!.type==LightType.SUN && it.light!!.power>0f }
+             val solarIndex=if(solar) lights.size else -1
+@@ -1024,7 +1035,7 @@
+                         glUniform3fv(u(prog,"uOrthoEye"),1,if(c.isOrthoNow) (-c.forward).toArray() else floatArrayOf(0f,0f,0f),0)
+                     }
+                     glUniform1i(u(prog,"uEnvSky"),7)
+-                    glUniform1f(u(prog,"uEnvStrength"),if(mode==2 && s.worldUseSky) s.worldStrength else -1f)
++                    glUniform1f(u(prog,"uEnvStrength"),if(mode==2 && s.world22.mapped(s)) 1f else -1f)
+                     glUniform1i(u(prog,"uEnable10"),1)
+                     glUniform4fv(u(prog,"uEffect10[0]"),8,effect10,0)
+                     glUniform4fv(u(prog,"uBeam10[0]"),8,beam10,0)
+diff -urN before22/app/src/test/java/com/bms/studio/core/Phase22Test.kt current/app/src/test/java/com/bms/studio/core/Phase22Test.kt
+--- before22/app/src/test/java/com/bms/studio/core/Phase22Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Phase22Test.kt	2026-12-29 01:41:37.699685891 +0000
+@@ -0,0 +1,103 @@
++package com.bms.studio.core
++
++import org.junit.Assert.*
++import org.junit.Test
++import com.bms.studio.core.render.SkyModel
++
++class Phase22Test {
++    private fun sample(s:Scene,ray:Int=1)=FloatArray(3).also{WorldEval22(s).sample(1f,0f,0f,ray,it)}
++    @Test fun blenderDefaults(){
++        val values=javaClass.getResourceAsStream("/world22.txt")!!.bufferedReader().readText().trim().split(" ").map{it.toFloat()}
++        val sk=SkyModel.Settings(type=2,altitude=0f,sunSize=Math.toRadians(.545).toFloat())
++        assertArrayEquals(values.toFloatArray(),floatArrayOf(Scene().worldStrength,sk.sunSize,sk.sunElevation,sk.altitude,sk.air,sk.aerosol,sk.ozone,sk.turbidity,sk.groundAlbedo),.00001f)
++    }
++    @Test fun blenderExr(){
++        for(name in listOf("ZIP","ZIPS","NONE")){
++            val data=javaClass.getResourceAsStream("/world22_$name.exr")!!.use{it.readBytes()}
++            val map=Radiance6.decode(data)
++            assertEquals(16,map.width);assertEquals(16,map.height)
++            val c=FloatArray(3)
++            map.sample(0f,0f,1f,0f,1f,c)
++            assertArrayEquals(name,floatArrayOf(2f,.125f,.5f),c,.001f)
++            map.sample(0f,0f,-1f,0f,1f,c)
++            assertArrayEquals(name,floatArrayOf(.25f,.5f,4f),c,.001f)
++            val s=Scene()
++            s.output6.hdr=ImageLib.b64(data)
++            s.world22.setup(s,1);s.world22.interpolation=1
++            val baked=WorldEval22(s).bake(16,16,1)
++            assertEquals(2f,baked.first(),.001f)
++            assertEquals(4f,baked.last(),.001f)
++            assertTrue(runCatching{Radiance6.decode(data.copyOf(30))}.isFailure)
++        }
++    }
++    @Test fun visibilityAndMix(){
++        val s=Scene();val w=s.world22;w.useNodes=true
++        val a=w.add(WorldKind22.COLOR).apply{color=floatArrayOf(1f,0f,0f)}
++        val b=w.add(WorldKind22.COLOR).apply{color=floatArrayOf(0f,0f,1f)}
++        val mix=w.add(WorldKind22.MIX)
++        mix.a=a.id;mix.b=b.id;mix.factor=.25f
++        val bg=w.add(WorldKind22.BACKGROUND);bg.factor=2f
++        assertFalse(w.connect(mix,false,bg.id))
++        assertArrayEquals(floatArrayOf(1.5f,0f,.5f),sample(s),.0001f)
++        val split=w.add(WorldKind22.CAMERA)
++        split.b=b.id
++        assertArrayEquals(b.color,sample(s),.0001f)
++        assertArrayEquals(floatArrayOf(1.5f,0f,.5f),sample(s,2),.0001f)
++        w.visible=14
++        assertEquals(0f,sample(s).sum(),0f)
++        w.remove(mix)
++        assertEquals(a.id,bg.a)
++    }
++    @Test fun animationAndSave(){
++        val s=Scene()
++        s.worldColor=floatArrayOf(1f,1f,1f)
++        s.world22.setup(s,0)
++        s.world22.props["density"]=.2f
++        s.world22.keys[1]=s.world22.capture(s)
++        s.worldStrength=3f;s.world22.keys[11]=s.world22.capture(s)
++        val r=ProjectIO.projectFromString(ProjectIO.projectToString(s))
++        r.frame=6
++        assertEquals(2f,sample(r)[0],.0001f)
++        assertEquals(.2f,r.world22.props.getValue("density"),.0001f)
++        val copy=Scene()
++        PropertyCopy("World",r,null).applyTo(copy,null)
++        copy.world22.nodes.first().factor=0f
++        assertEquals(2f,sample(r)[0],.0001f)
++        assertEquals(0f,sample(copy)[0],.0001f)
++    }
++    @Test fun skies(){
++        val s=Scene();s.world22.setup(s,2)
++        for(type in 0..3){
++            s.sky.type=type
++            val expected=FloatArray(3)
++            SkyModel.compile(s.sky).eval(1f,0f,0f,expected)
++            assertArrayEquals(expected,sample(s),.0001f)
++        }
++    }
++    @Test fun fogAndPresets(){
++        val s=Scene()
++        for(type in 0..6){
++            s.world22.setup(s,type)
++            val world=WorldEval22(s)
++            assertTrue(world.bake(8,4,1).all{it.isFinite()})
++        }
++        s.world22.density=1f
++        val c=FloatArray(3)
++        WorldEval22(s).fog(c,100f)
++        assertArrayEquals(s.world22.volume,c,.0001f)
++    }
++    @Test fun panorama(){
++        val old=ImageLib.pixelProvider
++        val img=ImageLib.add("World",2,1,byteArrayOf(3))
++        try{
++            ImageLib.pixelProvider={ImageLib.Pixels(2,1,intArrayOf(0xffff0000.toInt(),0xff0000ff.toInt()))}
++            val s=Scene();s.output6.environment=img.id
++            s.world22.setup(s,1);s.world22.interpolation=1
++            assertArrayEquals(floatArrayOf(.5f,0f,.5f),sample(s),.00001f)
++            s.output6.rotation=90f
++            assertEquals(1f,sample(s)[0],.0001f)
++            s.world22.projection=1
++            assertTrue(sample(s).all{it.isFinite()})
++        }finally{ImageLib.pixelProvider=old;ImageLib.images.remove(img.id)}
++    }
++}
+diff -urN before22/docs/Properties-Phase22.md current/docs/Properties-Phase22.md
+--- before22/docs/Properties-Phase22.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase22.md	2026-12-29 01:41:37.699866131 +0000
+@@ -0,0 +1,9 @@
++# Phase 22 • World Properties • BMS 1.87.28 ARM64
++
++Built from Phase 21. Phases 17 and 18 remain deferred. Open Properties → World and switch to Rendered mode. Use a flat background, load a panorama or choose Sky Texture. With nodes enabled, New Node Setup offers seven starting graphs. Pick sources by node number, connect the last node to World Output and refresh the panorama preview. Input zero means the scene background color. The camera switch separates lighting from camera rays.
++
++The viewport and path tracer share the environment evaluator. The viewport bakes a 512 × 256 map. The Path Tracer uses the world directly. Classical sky models use Sun Direction. Nishita uses elevation and rotation. The reset button uses Blender 4.3 sky settings. Older projects retain their settings. The animation section interpolates color, strength, environment rotation and sun angles linearly. World properties and graph links persist with the project.
++
++Reference: blender/blender v4.3.0 properties_world.py and node_shader_tex_sky.cc. CI uses bpy 4.3 defaults and actual HALF/FLOAT EXR fixtures for ZIP, ZIPS and uncompressed RGB scanlines. The packed HDR limit is 12 MB, 4096 × 2048 maximum dimensions and 2,097,152 total pixels. No tiled, multipart, PIZ or deep EXR support.
++
++The World graph is a focused editor with 12 node types and a 32-node cap. It is not a complete Cycles node editor. The mobile sky models, camera-distance fog, separate linear key tracks and viewport reflection maps approximate Blender. Fog does not implement volumetric path scattering. Visibility for transmission is evaluated in the Path Tracer. Preview tone mapping differs from final rendering. Device GPU and touch performance require separate testing.
+diff -urN before22/tools/compare_phase22.py current/tools/compare_phase22.py
+--- before22/tools/compare_phase22.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/compare_phase22.py	2026-12-29 01:41:37.698568797 +0000
+@@ -0,0 +1,27 @@
++from pathlib import Path
++import bpy
++assert bpy.app.version[:2]==(4,3)
++bpy.ops.wm.read_factory_settings(use_empty=True)
++s=bpy.context.scene
++world=bpy.data.worlds.new("World")
++s.world=world
++world.use_nodes=True
++nodes=world.node_tree.nodes
++bg=nodes.get('Background')
++sky=nodes.new('ShaderNodeTexSky')
++env=nodes.new('ShaderNodeTexEnvironment')
++dst=Path("app/src/test/resources")
++dst.mkdir(exist_ok=True,parents=True)
++values=[bg.inputs['Strength'].default_value,sky.sun_size,sky.sun_elevation,sky.altitude,sky.air_density,sky.dust_density,sky.ozone_density,sky.turbidity,sky.ground_albedo]
++print("Blender 4.3 World",values,env.projection,sky.sky_type)
++(dst/'world22.txt').write_text(' '.join(map(str,values)))
++img=bpy.data.images.new("Test World",width=16,height=16,float_buffer=True,alpha=True)
++img.pixels[:]=([.25,.5,4.,1.]*128+[2.,.125,.5,1.]*128)
++img.update()
++fmt=s.render.image_settings
++fmt.file_format='OPEN_EXR'
++fmt.color_mode='RGB'
++for codec,depth in [('ZIP','16'),('ZIPS','32'),('NONE','16')]:
++    fmt.color_depth=depth
++    fmt.exr_codec=codec
++    img.save_render(str((dst/('world22_'+codec+'.exr')).resolve()),scene=s)
