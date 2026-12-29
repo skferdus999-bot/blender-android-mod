@@ -1,0 +1,541 @@
+diff -urN before27/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before27/.github/workflows/viewport.yml	2026-12-29 09:45:20.182693713 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 11:30:57.460792427 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase26-1.87.37
++          name: BMS-Properties-Phase27-1.87.38
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before27/app/build.gradle.kts current/app/build.gradle.kts
+--- before27/app/build.gradle.kts	2026-12-29 09:45:20.180703174 +0000
++++ current/app/build.gradle.kts	2026-12-29 11:30:57.458506945 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 194
+-        versionName = "1.87.37-properties-phase26"
++        versionCode = 195
++        versionName = "1.87.38-properties-phase27"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before27/app/src/main/java/com/bms/studio/core/Hair27.kt current/app/src/main/java/com/bms/studio/core/Hair27.kt
+--- before27/app/src/main/java/com/bms/studio/core/Hair27.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Hair27.kt	2026-12-29 11:30:57.451480161 +0000
+@@ -0,0 +1,191 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++import kotlin.math.*
++import java.util.Random
++
++class HairState27(val signature:String,var frame:Int,var pos:Array<Vec3>){
++    var previous=pos.clone()
++    val frames=linkedMapOf<Int,FloatArray>()
++    fun save(){
++        val data=FloatArray(pos.size*3)
++        for(i in pos.indices)for(k in 0..2)data[3*i+k]=pos[i][k]
++        frames[frame]=data
++    }
++}
++
++object Hair27 {
++    val controls=listOf(
++        PSpec("segments27","Segments",1f,1f,1f,16f,true),
++        PSpec("tip27","Tip Radius Factor",0f,.01f,0f,1f),
++        PSpec("children27","Simple Children",0f,1f,0f,32f,true),
++        PSpec("spread27","Child Radius",.02f,.001f,0f,2f),
++        PSpec("clump27","Clump",0f,.01f,-1f,1f),
++        PSpec("curl27","Curl Radius",0f,.001f,0f,1f),
++        PSpec("turns27","Curl Turns",1f,.1f,-8f,8f),
++        PSpec("rough27","Roughness",0f,.001f,0f,1f),
++        PSpec("dynamic27","Hair Dynamics",0f,toggle=true),
++        PSpec("quality27","Quality Steps",3f,1f,1f,12f,true),
++        PSpec("mass27","Vertex Mass",.3f,.01f,.01f,10f),
++        PSpec("bend27","Bending Stiffness",.25f,.01f,0f,1f),
++        PSpec("air27","Damping",.08f,.01f,0f,1f),
++        PSpec("field27","Field Weight",1f,.05f,0f,10f),
++        PSpec("distance27","Collision Distance",.002f,.001f,0f,1f))
++    val emitter=listOf(
++        PSpec("life27","Lifetime Randomness",0f,.01f,0f,1f),
++        PSpec("size27","Size Randomness",0f,.01f,0f,1f),
++        PSpec("angle27","Phase Randomness",0f,.01f,0f,1f),
++        PSpec("spin27","Angular Velocity (rad/s)",0f,.1f,-100f,100f),
++        PSpec("vx27","Velocity X",0f),PSpec("vy27","Velocity Y",0f),PSpec("vz27","Velocity Z",0f),
++        PSpec("brown27","Brownian",0f,.01f,0f,100f),
++        PSpec("drag27","Drag",0f,.01f,0f,10f),
++        PSpec("kill27","Die on Hit",0f,toggle=true))
++    private data class Guide(val root:Vec3,val normal:Vec3,val axis:Vec3,val length:Float)
++    fun make(m:Mesh,d:Modifier,s:Scene?=GeoContext.scene(),id:Long=GeoContext.current()):Mesh{
++        val count=d["count"].toInt().coerceIn(0,10000)
++        val dynamic=d["dynamic27"]>.5f
++        val children=d["children27"].toInt().coerceIn(0,32)
++        val segments=d["segments27"].toInt().coerceIn(if(dynamic)4 else 1,16)
++        val stride=segments+1
++        require(3L*count*(children+1)*segments+m.faces.size<=minOf(HighPoly.limit(),ModStack.FACE_LIMIT)){"Reduce hair count, children or segments"}
++        val tri=m.triangles()
++        val group=m.groups.getOrNull(d["density27"].toInt()-1)?.w
++        val lengths=m.groups.getOrNull(d["length27"].toInt()-1)?.w
++        val vertex=d["source27"]>.5f
++        val weights=DoubleArray(if(vertex)m.verts.size else tri.size/3)
++        val vn=if(vertex)m.vertexNormals() else null
++        var total=0.0
++        for(i in weights.indices){
++            fun weight(v:Int)=group?.getOrNull(v)?.coerceIn(0f,1f)?:1f
++            if(vertex)total+=weight(i)
++            else{
++                val a=tri[3*i];val b=tri[3*i+1];val c=tri[3*i+2]
++                total+=(m.verts[b]-m.verts[a]).cross(m.verts[c]-m.verts[a]).length()*(weight(a)+weight(b)+weight(c))/3
++            }
++            weights[i]=total
++        }
++        val out=if(d["showEmitter"]>.5f)m.copy() else Mesh()
++        if(total<=0 || count==0)return out
++        val random=Random(d["seed"].toLong())
++        val guides=Array(count){
++            val q=random.nextDouble()*total
++            val hit=weights.binarySearch(q)
++            val i=(if(hit<0)-hit-1 else hit).coerceIn(weights.indices)
++            val root:Vec3;val n:Vec3;val e:Vec3;val scale:Float
++            fun length(v:Int)=lengths?.getOrNull(v)?.coerceIn(0f,1f)?:1f
++            if(vertex){
++                root=m.verts[i];n=vn!![i];e=n.cross(if(abs(n.z)<.9f)Vec3.Z else Vec3.X).normalized();scale=length(i)
++            }else{
++                val a=tri[i*3];val b=tri[i*3+1];val c=tri[i*3+2]
++                val u=m.verts[b]-m.verts[a];val v=m.verts[c]-m.verts[a]
++                val x=sqrt(random.nextFloat());val y=random.nextFloat()
++                root=m.verts[a]+u*(x*(1-y))+v*(x*y)
++                n=u.cross(v).normalized();e=u.normalized()
++                scale=length(a)*(1-x)+length(b)*x*(1-y)+length(c)*x*y
++            }
++            Guide(root,n,e,d["hairLength"]*scale*(1f-random.nextFloat()*d["variation"]))
++        }
++        val rest=Array(count*stride){i->val g=guides[i/stride];g.root+g.normal*(g.length*(i%stride)/segments)}
++        val obj=s?.byId(id)
++        val path=if(dynamic && s!=null && obj!=null)solve(s,obj,d,guides,rest,stride,m) else rest
++        val style=Random(d["seed"].toLong()+991L)
++        val radius=d["strandRadius"]
++        val tip=d["tip27"]
++        for((i,g) in guides.withIndex()){
++            if(g.length<1e-7f)continue
++            val side=g.normal.cross(g.axis)
++            for(child in 0..children){
++                val phi=style.nextFloat()*6.283185f
++                val shift=if(child==0)Vec3.ZERO else (g.axis*cos(phi)+side*sin(phi))*(sqrt(style.nextFloat())*d["spread27"])
++                val base=out.verts.size
++                var axis=g.axis
++                for(k in 0..segments){
++                    val t=k.toFloat()/segments
++                    val j=i*stride+k
++                    val tangent=(path[if(k==segments)j else j+1]-path[if(k==0)j else j-1]).normalized()
++                    axis=(axis-tangent*axis.dot(tangent)).normalized()
++                    val bin=tangent.cross(axis)
++                    val angle=t*d["turns27"]*6.283185f
++                    val curl=(g.axis*(cos(angle)-1f)+side*sin(angle))*d["curl27"]
++                    val rough=(g.axis*(style.nextFloat()-.5f)+side*(style.nextFloat()-.5f))*(d["rough27"]*t)
++                    val point=path[j]+shift*(1f-t*d["clump27"])+curl+rough
++                    val end=k==segments && tip==0f
++                    if(end)out.verts.add(point)
++                    else for(l in 0..2){
++                        val a=l*2.094395f
++                        out.verts.add(point+(axis*cos(a)+bin*sin(a))*(radius*(1f-t+t*tip)))
++                    }
++                    if(k>0)for(l in 0..2){
++                        val prev=base+(k-1)*3;val next=(l+1)%3
++                        out.faces.add(if(end)intArrayOf(prev+l,prev+next,prev+3) else intArrayOf(prev+l,prev+next,prev+3+next,prev+3+l))
++                    }
++                }
++            }
++        }
++        out.uv?.let{uv->while(uv.size<out.faces.size)uv.add(FloatArray(out.faces[uv.size].size*2))}
++        out.faceMat=out.faceMat?.copyOf(out.faces.size)
++        out.vcol=out.vcol?.copyOf(out.verts.size*3)
++        out.groups.forEach{it.fit(out.verts.size)}
++        out.touch()
++        return out
++    }
++    private fun solve(s:Scene,obj:SceneObject,d:Modifier,guides:Array<Guide>,rest:Array<Vec3>,stride:Int,m:Mesh):Array<Vec3> = synchronized(s.phys){
++        val key="${obj.id}:${obj.modifiers.indexOf(d)}"
++        val w=s.worldMatrix(obj);val inv=M4.invert(w)
++        val sig=listOf(d.p.toString(),s.fps,s.gravity,s.frameStart,m.verts.size,m.faces.size,stride,rest.size,s.output6.format.fractional).toString()
++        val target=max(s.frame,s.frameStart)
++        val world=Array(rest.size){M4.transformPoint(w,rest[it])}
++        fun local(p:Vec3)=M4.transformPoint(inv,p)
++        var state=s.phys.hair27[key]?.takeIf{it.signature==sig}
++        state?.frames?.get(target)?.let{a->return@synchronized Array(rest.size){i->local(Vec3(a[3*i],a[3*i+1],a[3*i+2]))}}
++        if(state==null || state.frame>target){
++            state=HairState27(sig,s.frameStart,world.clone());state.save();s.phys.hair27[key]=state
++        }
++        val st=requireNotNull(state)
++        val quality=d["quality27"].toInt().coerceIn(1,12)
++        val dt=(1.0/(s.output6.format.rate(s.fps)*quality)).toFloat()
++        val gravity=s.gravity*d["gravity"]
++        val cols=if(d["collide"]>.5f)Physics.colliders(s,obj.id) else emptyList()
++        val radius=d["distance27"]+d["strandRadius"]
++        val stiffness=d["bend27"].coerceIn(0f,1f)
++        val damp=(1f-d["air27"].coerceIn(0f,1f)).pow(1f/quality)
++        val force=d["field27"]/max(.01f,d["mass27"])
++        val p=st.pos;val last=st.previous
++        while(st.frame<target){
++            val fields=Effectors.collect(s,st.frame+1).filter{it.ob.id!=obj.id && it.pd.affectParticles}
++            for(step in 1..quality){
++                for(i in guides.indices){
++                    val b=i*stride
++                    val delta=(world[b]-p[b])/(quality-step+1f)
++                    p[b]=p[b]+delta
++                    for(k in 1 until stride){
++                        val j=b+k
++                        val old=p[j];val v=old-last[j]
++                        val ef=if(fields.isEmpty())Vec3.ZERO else Effectors.force(s,fields,old,v/dt,obj.id,Effectors.Target.PARTICLE)*force
++                        p[j]=old+v*damp+(gravity+ef)*(dt*dt)
++                        last[j]=old
++                    }
++                    repeat(3){
++                        for(k in 1 until stride){
++                            val j=b+k
++                            val desired=world[j]-world[j-1]
++                            val len=desired.length()
++                            val dir=p[j]-p[j-1]
++                            val mix=stiffness/(k*3f)
++                            val corrected=(dir*(1f-mix)+desired*mix).normalized()*len
++                            val error=dir-corrected
++                            val share=if(k==1)1f else .5f
++                            p[j]=p[j]-error*share
++                            if(k>1)p[j-1]=p[j-1]+error*.5f
++                            for(c in cols)c.pushOut(p[j],radius)?.let{p[j]=it.first}
++                        }
++                    }
++                }
++            }
++            st.frame++
++            st.save()
++            val limit=(32L*1024*1024/(p.size*12L).coerceAtLeast(1)).coerceIn(2,2000)
++            while(st.frames.size>limit)st.frames.remove(st.frames.keys.first())
++        }
++        Array(rest.size){local(p[it])}
++    }
++}
+diff -urN before27/app/src/main/java/com/bms/studio/core/Modifiers.kt current/app/src/main/java/com/bms/studio/core/Modifiers.kt
+--- before27/app/src/main/java/com/bms/studio/core/Modifiers.kt	2026-12-28 16:53:36.614339797 +0000
++++ current/app/src/main/java/com/bms/studio/core/Modifiers.kt	2026-12-29 11:30:04.485023161 +0000
+@@ -91,7 +91,11 @@
+         PSpec("normalVel", "Normal Velocity", 1f, 0.1f), PSpec("randomVel", "Random Velocity", 0.2f, 0.05f, 0f), PSpec("gravity", "Gravity Factor", 1f, 0.1f, -10f, 10f),
+         PSpec("damping", "Air Damping", 0f, 0.05f, 0f, 1f), PSpec("size", "Display Size", 0.05f, 0.01f, 0.0001f), PSpec("seed", "Seed", 0f, 1f, 0f, 99999f, isInt = true),
+         PSpec("collide", "Collide with Collision objects", 1f, toggle = true), PSpec("display", "Render As", 0f, 1f, 0f, 1f, isInt = true, choices = listOf("Cube", "Object")),
+-        PSpec("showEmitter", "Show Emitter", 1f, toggle = true), PSpec("charge", "Charge (Charge fields)", 0f, 0.1f, -100f, 100f))),
++        PSpec("showEmitter", "Show Emitter", 1f, toggle = true), PSpec("charge", "Charge (Charge fields)", 0f, 0.1f, -100f, 100f),
++        PSpec("source27","Emit From",0f,1f,0f,1f,true,choices=listOf("Faces","Vertices")),
++        PSpec("density27","Density Group",0f,1f,0f,10000f,true),
++        PSpec("length27","Length Group",0f,1f,0f,10000f,true)
++        )+Hair27.controls+Hair27.emitter),
+     WAVE("Wave", "wave", true, null, listOf(PSpec("x", "Motion X", 1f, toggle = true), PSpec("y", "Motion Y", 1f, toggle = true),
+         PSpec("cyclic", "Cyclic", 1f, toggle = true), PSpec("normals", "Along Normals", 0f, toggle = true),
+         PSpec("nx", "Normal X", 1f, toggle = true), PSpec("ny", "Normal Y", 1f, toggle = true), PSpec("nz", "Normal Z", 1f, toggle = true),
+@@ -299,7 +303,7 @@
+             catch (e: GeoError) { md.lastError = e.message; null } }
+         ModType.ARMATURE -> { armature(m, md); null }
+         ModType.CLOTH -> { Physics.cloth(m, md); null }
+-        ModType.PARTICLES -> if(md["hair"]>.5f)Properties6.hair(m,md) else Physics.particles(m, md)
++        ModType.PARTICLES -> if(md["hair"]>.5f)Hair27.make(m,md) else Physics.particles(m, md)
+         ModType.DISPLACE -> {
+             if(md["source13"]>1.5f)Projection13.image(m,md,group(m,md,"group"))
+             else displace(m, md["strength"], md["mid"], md["dir"].toInt(), md["scale"], md["seed"].toInt(),md["source13"]>.5f,group(m,md,"group"),md["inverseGroup"]>.5f); null }
+diff -urN before27/app/src/main/java/com/bms/studio/core/Physics.kt current/app/src/main/java/com/bms/studio/core/Physics.kt
+--- before27/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-28 16:53:36.620304099 +0000
++++ current/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-29 11:30:04.485852804 +0000
+@@ -48,12 +48,13 @@
+     val rbFrames = HashMap<Int, HashMap<Long, Vec3>>()   // displacement per active body per frame
+     val rbPos = HashMap<Long, Vec3>(); val rbVel = HashMap<Long, Vec3>(); var rbLast = Int.MIN_VALUE
+     val cloth = HashMap<String, ClothState>()
++    val hair27=HashMap<String,HairState27>()
+     val parts = HashMap<String, PartState>()
+     /** Phase 14: Bullet world + per-frame transforms. */
+     val rbNative = NativeRBState()
+-    fun clear() { baked = false; rbKey = ""; rbFrames.clear(); rbPos.clear(); rbVel.clear(); rbLast = Int.MIN_VALUE; cloth.clear(); parts.clear()
++    fun clear() { baked = false; rbKey = ""; rbFrames.clear(); rbPos.clear(); rbVel.clear(); rbLast = Int.MIN_VALUE; cloth.clear(); parts.clear();hair27.clear()
+         synchronized(this) { rbNative.free(); rbNative.frames.clear(); rbNative.key = "" } }
+-    fun frameCount(): Int = maxOf(rbFrames.size, rbNative.frames.size, cloth.values.maxOfOrNull { it.frames.size } ?: 0, parts.values.maxOfOrNull { it.frames.size } ?: 0)
++    fun frameCount(): Int = maxOf(hair27.values.maxOfOrNull{it.frames.size}?:0,rbFrames.size, rbNative.frames.size, cloth.values.maxOfOrNull { it.frames.size } ?: 0, parts.values.maxOfOrNull { it.frames.size } ?: 0)
+ }
+ 
+ class ClothState(val key: String) {
+@@ -63,6 +64,8 @@
+ }
+ 
+ class PartState(val key: String) {
++    val alive27=HashMap<Int,IntArray>()
++    var random27=FloatArray(0)
+     var pos = FloatArray(0); var vel = FloatArray(0); var born = BooleanArray(0); var dead = BooleanArray(0); var age = FloatArray(0); var last = Int.MIN_VALUE
+     val frames = HashMap<Int, FloatArray>()   // xyz per alive particle
+     var spawnPos = FloatArray(0); var spawnNrm = FloatArray(0); var rv = FloatArray(0)
+@@ -236,7 +239,7 @@
+         val cache = s.phys; val idx = me.modifiers.indexOf(md)
+         val w = s.worldMatrix(me); val inv = M4.invert(w)
+         val count = md["count"].toInt().coerceIn(0, MAX_PARTICLES)
+-        if (count == 0 || m.faces.isEmpty()) { if (m.faces.isEmpty()) md.lastError = "Emitter needs faces"; return m }
++        if (count == 0 || (m.faces.isEmpty() && md["source27"]<.5f) || m.verts.isEmpty()) { if (m.faces.isEmpty()) md.lastError = "Emitter needs faces"; return m }
+         val key = "${me.id}:$idx"
+         val sig = "" + m.verts.size + ":" + m.faces.size + ":" + m.version + md.p.toString() + w.contentToString() + s.gravity + s.substeps + s.frameStart + s.fps + colliderKey(s, me.id)
+         val f = s.frame
+@@ -248,7 +251,14 @@
+             if (st.last == Int.MIN_VALUE || st.last > f || f <= s.frameStart) resetParticles(st, s.frameStart - 1)
+             val cols = colliders(s, me.id)
+             while (st.last < f) { st.last++; val effs = Effectors.collect(s, st.last).filter { it.pd.affectParticles && it.ob.id != me.id }
+-                for (k in 0 until max(1, s.substeps)) stepParticles(s, st, md, cols, st.last - 1 + (k + 1f) / max(1, s.substeps), effs, me.id); st.frames[st.last] = snapshot(st) }
++                for (k in 0 until max(1, s.substeps)) stepParticles(s, st, md, cols, st.last - 1 + (k + 1f) / max(1, s.substeps), effs, me.id); st.frames[st.last] = snapshot(st)
++                if(md["size27"]!=0f || md["angle27"]!=0f || md["spin27"]!=0f){
++                    val alive=IntArray(st.frames.getValue(st.last).size/3)
++                    var j=0
++                    for(i in st.born.indices)if(st.born[i] && !st.dead[i])alive[j++]=i
++                    st.alive27[st.last]=alive
++                }
++            }
+             st.frames[f] ?: FloatArray(0)
+         }
+         // build display geometry in object space
+@@ -258,10 +268,17 @@
+         val proto = inst ?: Mesh.cube(2f)
+         val pc = pos.size / 3
+         if (pc.toLong() * proto.faces.size > ModStack.FACE_LIMIT) { md.lastError = "Too many particle faces for display — lower Count or use a simpler object"; return out }
+-        val sc = Vec3(sz, sz, sz); val invScale = Vec3(1f / max(1e-6f, Vec3(w[0], w[1], w[2]).length()), 1f / max(1e-6f, Vec3(w[4], w[5], w[6]).length()), 1f / max(1e-6f, Vec3(w[8], w[9], w[10]).length()))
++        val state27=cache.parts[key]
++        val ids27=state27?.alive27?.get(f)
++        val invScale = Vec3(1f / max(1e-6f, Vec3(w[0], w[1], w[2]).length()), 1f / max(1e-6f, Vec3(w[4], w[5], w[6]).length()), 1f / max(1e-6f, Vec3(w[8], w[9], w[10]).length()))
+         for (i in 0 until pc) {
+             val c = M4.transformPoint(inv, Vec3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])); val base = out.verts.size
+-            for (v in proto.verts) out.verts.add(c + v.mul(sc).mul(invScale))
++            val index=ids27?.getOrNull(i)?:i
++            val scale=sz*(1f-md["size27"]*(state27?.random27?.getOrNull(index*3+1)?:0f))
++            val birth=md["start"]+max(0f,md["end"]-md["start"])*index/max(1,count-1)
++            val angle=(state27?.random27?.getOrNull(index*3+2)?:0f)*6.283185f*md["angle27"]+md["spin27"]*(f-birth)/max(1,s.fps)
++            val cs=cos(angle);val sn=sin(angle)
++            for(v in proto.verts)out.verts.add(c+Vec3(cs*v.x-sn*v.y,sn*v.x+cs*v.y,v.z).mul(invScale)*scale)
+             for (fc in proto.faces) out.faces.add(IntArray(fc.size) { fc[it] + base })
+         }
+         if (out.uv != null && out.uv!!.size != out.faces.size) out.uv = null
+@@ -272,12 +289,24 @@
+     }
+     private fun initParticles(st: PartState, m: Mesh, w: FloatArray, md: Modifier, count: Int) {
+         val rnd = Random(md["seed"].toLong() * 7919L + 17L)
+-        val areas = DoubleArray(m.faces.size); var tot = 0.0
+-        for ((i, f) in m.faces.withIndex()) { var a = 0.0; for (k in 1 until f.size - 1) a += (m.verts[f[k]] - m.verts[f[0]]).cross(m.verts[f[k + 1]] - m.verts[f[0]]).length() * 0.5; tot += a; areas[i] = tot }
++        val vertices=md["source27"]>.5f
++        val group=m.groups.getOrNull(md["density27"].toInt()-1)?.w
++        fun weight(i:Int)=group?.getOrNull(i)?.coerceIn(0f,1f)?:1f
++        val normals=if(vertices)m.vertexNormals() else null
++        val areas = DoubleArray(if(vertices)m.verts.size else m.faces.size); var tot = 0.0
++        if(vertices)for(i in areas.indices){tot+=weight(i);areas[i]=tot}
++        else for ((i, f) in m.faces.withIndex()) { var a = 0.0; for (k in 1 until f.size - 1) a += (m.verts[f[k]] - m.verts[f[0]]).cross(m.verts[f[k + 1]] - m.verts[f[0]]).length() * 0.5; tot += a*f.sumOf{weight(it).toDouble()}/max(1,f.size); areas[i] = tot }
++        require(tot>0.0){"No emission surface or density weights"}
+         st.spawnPos = FloatArray(count * 3); st.spawnNrm = FloatArray(count * 3)
+         val nm = M4.transpose(M4.invert(w))
+         for (i in 0 until count) {
+             val r = rnd.nextDouble() * tot; var lo = 0; var hi = areas.size - 1; while (lo < hi) { val mid = (lo + hi) / 2; if (areas[mid] < r) lo = mid + 1 else hi = mid }
++            if(vertices){
++                val point=M4.transformPoint(w,m.verts[lo])
++                val normal=M4.transformDir(nm,normals!![lo]).normalized()
++                for(k in 0..2){st.spawnPos[i*3+k]=point[k];st.spawnNrm[i*3+k]=normal[k]}
++                continue
++            }
+             val f = m.faces[lo]; val t = 1 + rnd.nextInt(max(1, f.size - 2)).coerceAtMost(f.size - 3)
+             var u = rnd.nextFloat(); var v = rnd.nextFloat(); if (u + v > 1f) { u = 1f - u; v = 1f - v }
+             val a = m.verts[f[0]]; val b = m.verts[f[t]]; val c = m.verts[f[t + 1]]
+@@ -289,23 +318,31 @@
+         st.frames.clear()
+         // random velocity directions are derived per particle from the seed (deterministic)
+         st.rv = FloatArray(count * 3).also { a -> for (i in a.indices) a[i] = rnd.nextFloat() * 2f - 1f }
++        st.random27=FloatArray(count*3){rnd.nextFloat()}
+     }
+-    private fun resetParticles(st: PartState, last: Int) { st.born.fill(false); st.dead.fill(false); st.age.fill(0f); st.last = last; st.frames.clear() }
++    private fun resetParticles(st: PartState, last: Int) { st.born.fill(false); st.dead.fill(false); st.age.fill(0f); st.last = last; st.frames.clear();st.alive27.clear() }
+     private fun stepParticles(s: Scene, st: PartState, md: Modifier, cols: List<Collider>, t: Float, effs: List<Effectors.Eff> = emptyList(), selfId: Long = 0L) {
+         val dt = dtSub(s); val n = st.born.size
+         val start = md["start"]; val end = max(start, md["end"]); val life = max(1f, md["lifetime"]) / max(1, s.fps)
+         val nv = md["normalVel"]; val rv = md["randomVel"]; val g = s.gravity * md["gravity"]; val drag = md["damping"].coerceIn(0f, 1f)
+         val bounceOn = md["collide"] > 0.5f
++        val lifetime=md["life27"];val random=md["brown27"];val resistance=md["drag27"]
++        val axis=Vec3(md["vx27"],md["vy27"],md["vz27"])
++        val brown=if(random>0f)Random(t.toRawBits().toLong() xor md["seed"].toLong()) else null
+         for (i in 0 until n) {
+             if (st.dead[i]) continue
+             if (!st.born[i]) { val bt = if (n <= 1) start else start + (end - start) * i / (n - 1).toFloat(); if (t < bt) continue
+                 st.born[i] = true; st.age[i] = 0f
+-                for (k in 0..2) { st.pos[i * 3 + k] = st.spawnPos[i * 3 + k]; st.vel[i * 3 + k] = st.spawnNrm[i * 3 + k] * nv + st.rv[i * 3 + k] * rv } }
+-            st.age[i] += dt; if (st.age[i] > life) { st.dead[i] = true; continue }
++                for (k in 0..2) { st.pos[i * 3 + k] = st.spawnPos[i * 3 + k]; st.vel[i * 3 + k] = st.spawnNrm[i * 3 + k] * nv + st.rv[i * 3 + k] * rv + axis[k] } }
++            st.age[i] += dt; if (st.age[i] > life*(1f-lifetime*st.random27[i*3])) { st.dead[i] = true; continue }
+             val ef = if (effs.isEmpty()) Vec3.ZERO else Effectors.force(s, effs, Vec3(st.pos[i * 3], st.pos[i * 3 + 1], st.pos[i * 3 + 2]),
+                 Vec3(st.vel[i * 3], st.vel[i * 3 + 1], st.vel[i * 3 + 2]), selfId, Effectors.Target.PARTICLE, md.p["charge"] ?: 0f)
+-            for (k in 0..2) { st.vel[i * 3 + k] = (st.vel[i * 3 + k] + (g[k] + ef[k]) * dt) * (1f - drag * dt); st.pos[i * 3 + k] += st.vel[i * 3 + k] * dt }
++            val loss=if(resistance==0f)1f else 1f/(1f+dt*resistance*Vec3(st.vel[i*3],st.vel[i*3+1],st.vel[i*3+2]).length())
++            for (k in 0..2) {
++                val noise=if(brown==null)0f else random*(brown.nextFloat()*2f-1f)
++                st.vel[i * 3 + k] = (st.vel[i * 3 + k] + (g[k] + ef[k]+noise) * dt) * (1f - drag * dt)*loss; st.pos[i * 3 + k] += st.vel[i * 3 + k] * dt }
+             if (bounceOn) for (c in cols) { val p = Vec3(st.pos[i * 3], st.pos[i * 3 + 1], st.pos[i * 3 + 2]); val (np, nn) = c.pushOut(p, 0f) ?: continue
++                if(md["kill27"]>.5f){st.dead[i]=true;break}
+                 st.pos[i * 3] = np.x; st.pos[i * 3 + 1] = np.y; st.pos[i * 3 + 2] = np.z
+                 val v = Vec3(st.vel[i * 3], st.vel[i * 3 + 1], st.vel[i * 3 + 2]); val vn = v.dot(nn)
+                 if (vn < 0f) { val vt = (v - nn * vn) * (1f - c.friction.coerceIn(0f, 1f)); val nvv = vt - nn * (vn * c.bounce); st.vel[i * 3] = nvv.x; st.vel[i * 3 + 1] = nvv.y; st.vel[i * 3 + 2] = nvv.z } }
+diff -urN before27/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before27/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 09:45:20.164168046 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 11:30:57.450408158 +0000
+@@ -490,7 +490,7 @@
+             "Collection" to listOf("Collection","Instance Offset","Indirect Only","Parent","Custom Properties","Select Hierarchy","Link Selected Here", "Visibility", "Exclude", "Holdout", "Objects", "Collection", "Select Members", "Name", "Visible", "Show in Renders"),
+             "Object" to listOf("Object","Motion Paths","Delta Transform","Ray Visibility","Axes","Parent Bone","Rotation Mode","Instancing","Transform Locks","Bounds","In Front","Custom Properties","Driver","Keyframe", "Location", "Rotation", "Scale", "Transform", "Parent", "Delta", "Visibility", "Instancing", "Object", "Name", "Transform", "Location", "Rotation", "Scale", "Dimensions ", "◆ Insert / Replace Keyframe…", "Relations", "Collection", "Visibility", "Show in Viewports", "Show in Renders", "Selectable", "Viewport Display", "Wireframe", "Animation", "Delete Keyframe at Current Frame"),
+             "Modifiers" to listOf("Modifiers", "Subdivision", "Bevel", "Mirror", "Array", "Solidify", "Boolean", "Decimate", "Remesh", "Wave", "Build", "Mask", "Shrinkwrap", "Geometry Nodes", "Hook", "Laplacian Smooth", "Corrective Smooth"),
+-            "Particles" to listOf("Particles", "Emitter", "Count", "Lifetime", "Velocity", "Seed", "Gravity", "Hair"),
++            "Particles" to listOf("Hair Dynamics","Bending Stiffness","Simple Children","Clump","Curl","Brownian","Drag","Emit From","Density Group","Length Group","Collision Distance","Cache","Particles", "Emitter", "Count", "Lifetime", "Velocity", "Seed", "Gravity", "Hair"),
+             "Physics" to listOf("Physics", "Rigid Body", "Cloth", "Collision", "Force Field", "Wind", "Vortex", "Turbulence", "Drag", "Mass", "Friction", "Bounciness", "Bake"),
+             "Constraints" to listOf("Constraints", "Track To", "Copy Location", "Copy Rotation", "Copy Scale", "Limit", "IK", "Child Of", "Damped Track", "Influence"),
+             "Data" to listOf("Data", "Bone Collections", "Vertex Groups", "Shape Keys", "UV Maps", "Normals", "Camera", "Focal Length", "DOF", "Light", "Power", "Curve", "Text", "Font", "Extrude", "Bevel", "Armature", "Mesh", "Shade Smooth", "Lens", "Type", "Focal Length", "Ortho Scale", "Sensor Width", "Clip Start", "Clip End", "◆ Keyframe Focal Length", "Depth of Field", "Focus Distance", "F-Stop", "Focus Object", "Light", "Radius / Size", "◆ Keyframe Power", "Spot Size", "Spot Blend", "Area Shape", "Area Size Y", "Sun Angle", "Cast Shadows", "Shape", "Resolution U", "Fill closed splines (2D)", "Geometry", "Extrude", "Bevel Depth", "Bevel Resolution", "Fill Caps", "Text", "Edit Text · Tab", "3D Text Studio…", "Body", "Font", "Family", "Reset Style Fonts", "Paragraph", "Reset Spacing", "Align X", "Align Y", "Character Spacing", "Word Spacing", "Line Spacing", "Offset X", "Offset Y", "Transform", "Size", "Shear", "Text on Curve", "Curve", "Spline", "Reverse Direction", "Path Offset %", "Clear Path", "Deform", "Add Bend", "Add Twist", "Modifiers…", "Convert", "Mesh · Keep Original", "Convert to Mesh…", "Font Style", "Small Caps (whole text)", "Small Caps Scale", "Underline (whole text)", "Underline Position", "Underline Thickness", "Text Box", "Width", "Height", "Overflow", "Fill Mode", "Offset", "Profile Exponent", "Reset Geometry", "Skeleton", "Display As", "In Front", "Show Names", "Bone properties…"),
+@@ -3790,9 +3790,17 @@
+                     if(md.type==ModType.BOOLEAN && md["operand"]>.5f && sp.key=="self")continue
+                     if (sp.key == "pinGroup" || sp.key=="gridIndex") continue
+                     if(md.type==ModType.PARTICLES){
+-                        val strand=sp.key in listOf("hairLength","strandRadius","variation")
+-                        if(md["hair"]>.5f && !strand && sp.key !in listOf("hair","count","seed","showEmitter"))continue
+-                        if(md["hair"]<.5f && strand)continue
++                        val hair=md["hair"]>.5f
++                        val strand=sp.key in listOf("hairLength","strandRadius","variation","length27") || sp in Hair27.controls
++                        if(hair && !strand && sp.key !in listOf("hair","count","seed","showEmitter","gravity","collide","source27","density27"))continue
++                        if(!hair && strand)continue
++                        if(sp.key=="density27" || sp.key=="length27"){
++                            val groups=a.mesh?.groups?:emptyList<VGroup>()
++                            choice(box,sp.label,listOf("(none)")+groups.map{it.name},{md[sp.key].toInt().coerceIn(0,groups.size)}){
++                                md.p[sp.key]=it.toFloat();a.invalidateEval();ed.scene.phys.clear()
++                            }
++                            continue
++                        }
+                     }
+                     if(md.type==ModType.BEVEL && ((sp.key=="angle" && md["limit"]!=1f) || (sp.key=="group" && md["limit"]!=3f) || (sp.key=="threshold" && md["limit"]<2f)))continue
+                     if(sp.key=="uvIndex"){
+@@ -4929,6 +4937,15 @@
+             button(p, "Convert to Mesh (Apply)") { ed.applyModifier(a, a.modifiers.indexOf(md))?.let { toast(it) }; builtKey = ""; refresh() }
+             button(p, "Remove") { ed.removeModifier(a, a.modifiers.indexOf(md)); ed.scene.phys.clear(); builtKey = ""; refresh() }
+         }
+-        label(content,"Hair creates static tapered strands. Emitter uses the physics simulation.")
++        section("Cache • Particle Systems"){p->
++            val phys=ed.scene.phys
++            label(p,"Scene cache · "+phys.frameCount()+" frames · "+if(phys.baked)"Baked" else "Live")
++            label(p,"Hair Dynamics pins roots and uses at least 4 segments. Add a Wind field, then play from the start. Bake is held in memory.")
++            if(phys.baked)button(p,"Free All Bakes"){ed.freeBake();builtKey="";refresh()}
++            else button(p,"Bake All Dynamics"){
++                ed.bakePhysics({i,total->if(i%10==0)post{title.text="Baking $i / $total"}}){msg->toast(msg);builtKey="";refresh()}
++            }
++            button(p,"Clear Simulation Cache"){ed.freeBake();builtKey="";refresh()}
++        }
+     }
+ }
+diff -urN before27/app/src/test/java/com/bms/studio/core/Phase27Test.kt current/app/src/test/java/com/bms/studio/core/Phase27Test.kt
+--- before27/app/src/test/java/com/bms/studio/core/Phase27Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Phase27Test.kt	2026-12-29 11:30:57.462615454 +0000
+@@ -0,0 +1,73 @@
++package com.bms.studio.core
++import org.junit.Assert.*
++import org.junit.Test
++
++class Phase27Test{
++    private fun hair()=Modifier(ModType.PARTICLES).apply{
++        p["hair"]=1f;p["showEmitter"]=0f;p["count"]=4f;p["variation"]=0f
++    }
++    @Test fun shape(){
++        val d=hair()
++        val mesh=Mesh.plane()
++        val first=Hair27.make(mesh,d,null)
++        assertEquals(12,first.faces.size)
++        assertEquals(Properties6.hair(mesh,d).verts[3],first.verts[3])
++        d.p["segments27"]=5f;d.p["children27"]=2f;d.p["curl27"]=.02f
++        val result=Hair27.make(mesh,d,null)
++        assertEquals(180,result.faces.size)
++        assertTrue(result.faces.all{f->f.all{it in result.verts.indices}})
++        assertEquals(result.verts,Hair27.make(mesh,d,null).verts)
++    }
++    @Test fun weights(){
++        val m=Mesh.plane();val d=hair()
++        m.groups.add(VGroup("roots",floatArrayOf(1f,0f,0f,0f)))
++        d.p["source27"]=1f;d.p["density27"]=1f
++        val r=Hair27.make(m,d,null)
++        for(i in 0..3)assertTrue((r.verts[4*i]-m.verts[0]).length()<.01f)
++        m.groups[0].w.fill(0f)
++        assertEquals(0,Hair27.make(m,d,null).faces.size)
++    }
++    @Test fun dynamics(){
++        val s=Scene.defaultScene();s.gravity=Vec3(5f,0f,0f)
++        val obj=s.objects.first();val m=Mesh.plane();obj.mesh=m
++        val d=hair();d.p["dynamic27"]=1f;obj.modifiers.add(d)
++        s.frame=1
++        val start=Hair27.make(m,d,s,obj.id)
++        s.frame=8
++        val moved=Hair27.make(m,d,s,obj.id)
++        assertTrue(moved.verts[12].x>start.verts[12].x)
++        fun center(a:Mesh)=(a.verts[0]+a.verts[1]+a.verts[2])/3f
++        assertTrue((center(start)-center(moved)).length()<.00001f)
++        assertEquals(8,s.phys.frameCount())
++        s.frame=1;assertEquals(start.verts,Hair27.make(m,d,s,obj.id).verts)
++        s.phys.clear();assertEquals(0,s.phys.frameCount())
++        s.frame=8;assertEquals(moved.verts,Hair27.make(m,d,s,obj.id).verts)
++    }
++    @Test fun emitter(){
++        val s=Scene.defaultScene();val o=s.objects.first()
++        val m=Mesh.plane();o.mesh=m;s.gravity=Vec3.ZERO;s.frame=1
++        val d=Modifier(ModType.PARTICLES).apply{
++            p["count"]=2f;p["end"]=1f;p["normalVel"]=0f;p["randomVel"]=0f
++            p["source27"]=1f;p["vx27"]=2f;p["spin27"]=1f;p["size27"]=.3f
++        }
++        o.modifiers.add(d)
++        val original=GeoContext.sceneProvider
++        try{
++            GeoContext.sceneProvider={s}
++            GeoContext.with(o.id){
++                val result=Physics.particles(m.copy(),d)
++                assertEquals(13,result.faces.size)
++                val state=s.phys.parts.values.first()
++                assertTrue(state.pos[0]>state.spawnPos[0])
++                assertEquals(2,state.alive27[1]!!.size)
++            }
++        }finally{GeoContext.sceneProvider=original}
++    }
++    @Test fun project(){
++        val s=Scene.defaultScene();val d=hair()
++        d.p["dynamic27"]=1f;d.p["segments27"]=7f
++        s.objects.first().modifiers.add(d)
++        val copy=ProjectIO.projectFromString(ProjectIO.projectToString(s))
++        assertEquals(7f,copy.objects.first().modifiers.first()["segments27"],0f)
++    }
++}
+diff -urN before27/docs/Properties-Phase27.md current/docs/Properties-Phase27.md
+--- before27/docs/Properties-Phase27.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase27.md	2026-12-29 11:30:57.465624909 +0000
+@@ -0,0 +1,5 @@
++# Particle System and Hair Dynamics • 1.87.38
++Select a mesh, open Particles and add a system. The default remains Emitter. Faces or vertices can supply roots. Density weights select source faces or vertices. Emitter supports lifetime variation, random scale and orientation, angular velocity around local Z, world velocity, Brownian acceleration, drag and collision kill.
++For Hair, enable Hair Dynamics and play from the start. Guides use world-space Verlet integration with pinned roots, segment constraints, bending, gravity, force fields and sphere or box collisions. Children follow guides. Use length weights, tip radius, clump, roughness and curl. Use more segments for curl. A dynamic strand uses at least four segments.
++Bake All Dynamics fills the transient scene cache. Hair retains up to 32 MiB or 2000 frames per system. Older frames are recomputed. Clear after editing the emitter or forces. Play sequentially for moving emitters. Large geometry is limited to protect mobile memory.
++This CPU approximation does not implement Blender's exact hair cloth solver, self-collision, interpolated children, particle editing, boid brains, particle fluids or persistent disk caches.
+diff -urN before27/tools/check_particles27.py current/tools/check_particles27.py
+--- before27/tools/check_particles27.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/check_particles27.py	2026-12-29 11:30:57.463900402 +0000
+@@ -0,0 +1,21 @@
++import bpy
++assert bpy.app.version[:2]==(4,3)
++bpy.ops.wm.read_factory_settings(use_empty=True)
++bpy.ops.mesh.primitive_plane_add()
++bpy.ops.object.particle_system_add()
++system=bpy.context.object.particle_systems[0]
++settings=system.settings
++settings.count=4
++settings.emit_from='VERT'
++settings.lifetime_random=.25
++settings.size_random=.3
++settings.brownian_factor=.2
++assert settings.count==4 and settings.emit_from=='VERT'
++settings.type='HAIR'
++settings.hair_length=.2
++settings.child_type='SIMPLE'
++settings.child_percent=2
++settings.clump_factor=.4
++system.use_hair_dynamics=True
++assert system.use_hair_dynamics and abs(settings.hair_length-.2)<1e-5
++print("Blender 4.3 particle and hair settings: OK")
