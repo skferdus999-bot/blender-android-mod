@@ -24,7 +24,7 @@ diff -urN before27/app/build.gradle.kts current/app/build.gradle.kts
      }
 diff -urN before27/app/src/main/java/com/bms/studio/core/Hair27.kt current/app/src/main/java/com/bms/studio/core/Hair27.kt
 --- before27/app/src/main/java/com/bms/studio/core/Hair27.kt	1970-01-01 00:00:00.000000000 +0000
-+++ current/app/src/main/java/com/bms/studio/core/Hair27.kt	2026-12-29 11:30:57.451480161 +0000
++++ current/app/src/main/java/com/bms/studio/core/Hair27.kt	2026-12-29 11:43:15.636114262 +0000
 @@ -0,0 +1,191 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +package com.bms.studio.core
@@ -108,7 +108,7 @@ diff -urN before27/app/src/main/java/com/bms/studio/core/Hair27.kt current/app/s
 +                val x=sqrt(random.nextFloat());val y=random.nextFloat()
 +                root=m.verts[a]+u*(x*(1-y))+v*(x*y)
 +                n=u.cross(v).normalized();e=u.normalized()
-+                scale=length(a)*(1-x)+length(b)*x*(1-y)+length(c)*x*y
++                scale=if(lengths==null)1f else length(a)*(1-x)+length(b)*x*(1-y)+length(c)*x*y
 +            }
 +            Guide(root,n,e,d["hairLength"]*scale*(1f-random.nextFloat()*d["variation"]))
 +        }
@@ -159,7 +159,7 @@ diff -urN before27/app/src/main/java/com/bms/studio/core/Hair27.kt current/app/s
 +    private fun solve(s:Scene,obj:SceneObject,d:Modifier,guides:Array<Guide>,rest:Array<Vec3>,stride:Int,m:Mesh):Array<Vec3> = synchronized(s.phys){
 +        val key="${obj.id}:${obj.modifiers.indexOf(d)}"
 +        val w=s.worldMatrix(obj);val inv=M4.invert(w)
-+        val sig=listOf(d.p.toString(),s.fps,s.gravity,s.frameStart,m.verts.size,m.faces.size,stride,rest.size,s.output6.format.fractional).toString()
++        val sig=listOf(d.p.toString(),s.fps,s.gravity,s.frameStart,m.verts.size,m.faces.size,stride,rest.size,s.output6.format.fractional,m.groups.getOrNull(d["density27"].toInt()-1)?.w?.contentHashCode(),m.groups.getOrNull(d["length27"].toInt()-1)?.w?.contentHashCode()).toString()
 +        val target=max(s.frame,s.frameStart)
 +        val world=Array(rest.size){M4.transformPoint(w,rest[it])}
 +        fun local(p:Vec3)=M4.transformPoint(inv,p)
@@ -244,7 +244,7 @@ diff -urN before27/app/src/main/java/com/bms/studio/core/Modifiers.kt current/ap
              else displace(m, md["strength"], md["mid"], md["dir"].toInt(), md["scale"], md["seed"].toInt(),md["source13"]>.5f,group(m,md,"group"),md["inverseGroup"]>.5f); null }
 diff -urN before27/app/src/main/java/com/bms/studio/core/Physics.kt current/app/src/main/java/com/bms/studio/core/Physics.kt
 --- before27/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-28 16:53:36.620304099 +0000
-+++ current/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-29 11:30:04.485852804 +0000
++++ current/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-29 11:43:15.633661152 +0000
 @@ -48,12 +48,13 @@
      val rbFrames = HashMap<Int, HashMap<Long, Vec3>>()   // displacement per active body per frame
      val rbPos = HashMap<Long, Vec3>(); val rbVel = HashMap<Long, Vec3>(); var rbLast = Int.MIN_VALUE
@@ -270,7 +270,7 @@ diff -urN before27/app/src/main/java/com/bms/studio/core/Physics.kt current/app/
      var pos = FloatArray(0); var vel = FloatArray(0); var born = BooleanArray(0); var dead = BooleanArray(0); var age = FloatArray(0); var last = Int.MIN_VALUE
      val frames = HashMap<Int, FloatArray>()   // xyz per alive particle
      var spawnPos = FloatArray(0); var spawnNrm = FloatArray(0); var rv = FloatArray(0)
-@@ -236,7 +239,7 @@
+@@ -236,19 +239,26 @@
          val cache = s.phys; val idx = me.modifiers.indexOf(md)
          val w = s.worldMatrix(me); val inv = M4.invert(w)
          val count = md["count"].toInt().coerceIn(0, MAX_PARTICLES)
@@ -279,7 +279,12 @@ diff -urN before27/app/src/main/java/com/bms/studio/core/Physics.kt current/app/
          val key = "${me.id}:$idx"
          val sig = "" + m.verts.size + ":" + m.faces.size + ":" + m.version + md.p.toString() + w.contentToString() + s.gravity + s.substeps + s.frameStart + s.fps + colliderKey(s, me.id)
          val f = s.frame
-@@ -248,7 +251,14 @@
+         val pos: FloatArray = synchronized(cache) {
+             var st = cache.parts[key]
+-            if (st == null || (st.key != sig && !cache.baked)) { st = PartState(sig); cache.parts[key] = st; initParticles(st, m, w, md, count) }
++            if (st == null || (st.key != sig && !cache.baked)) { st = PartState(sig); initParticles(st, m, w, md, count); cache.parts[key] = st }
+             st.frames[f]?.let { return@synchronized it }
+             if (cache.baked) return@synchronized st.frames[st.frames.keys.filter { it <= f }.maxOrNull() ?: Int.MIN_VALUE] ?: FloatArray(0)
              if (st.last == Int.MIN_VALUE || st.last > f || f <= s.frameStart) resetParticles(st, s.frameStart - 1)
              val cols = colliders(s, me.id)
              while (st.last < f) { st.last++; val effs = Effectors.collect(s, st.last).filter { it.pd.affectParticles && it.ob.id != me.id }
