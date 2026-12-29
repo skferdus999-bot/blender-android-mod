@@ -470,8 +470,8 @@ diff -urN before28/docs/Properties-Phase28.md current/docs/Properties-Phase28.md
 +For Dynamic Paint add a canvas, choose a mesh brush and set a surface. Bake over the scene range and free the bake before editing. Vertex Paint, Displace, Weight and Waves use base meshes with animated transforms. Bakes persist with projects and are limited to two million vertex samples. This mobile implementation does not include image sequences, multiple simultaneous surfaces, deformed brush geometry or Blender solver parity. Tests compare reference settings and volume, not full trajectories.
 diff -urN before28/tools/check_physics28.py current/tools/check_physics28.py
 --- before28/tools/check_physics28.py	1970-01-01 00:00:00.000000000 +0000
-+++ current/tools/check_physics28.py	2026-12-29 13:48:30.774193321 +0000
-@@ -0,0 +1,27 @@
++++ current/tools/check_physics28.py	2026-12-29 14:07:04.946856639 +0000
+@@ -0,0 +1,34 @@
 +import bpy,bmesh
 +assert bpy.app.version[:2]==(4,3)
 +bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -495,7 +495,14 @@ diff -urN before28/tools/check_physics28.py current/tools/check_physics28.py
 +o.modifiers.new('Collision','COLLISION')
 +o.collision.damping=.7
 +assert abs(o.collision.damping-.7)<.0001
-+items=bpy.types.DynamicPaintSurface.bl_rna.properties['surface_type'].enum_items
-+if len(items):
-+    assert {'PAINT','DISPLACE','WEIGHT','WAVE'}<=set(items.keys())
-+print('Blender 4.3 physics settings and cube mass verified')
++bpy.ops.mesh.primitive_plane_add()
++canvas=bpy.context.object
++dp=canvas.modifiers.new("Dynamic Paint","DYNAMIC_PAINT")
++dp.ui_type='CANVAS'
++assert 'FINISHED' in bpy.ops.dpaint.type_toggle(type='CANVAS')
++surface=dp.canvas_settings.canvas_surfaces.active
++surface.surface_format='VERTEX'
++for name in ('PAINT','DISPLACE','WEIGHT','WAVE'):
++    surface.surface_type=name
++    assert surface.surface_type==name
++print('Blender 4.3 physics settings, four canvas modes and cube mass verified')
