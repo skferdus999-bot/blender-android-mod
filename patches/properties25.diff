@@ -1,0 +1,557 @@
+diff -urN before25/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before25/.github/workflows/viewport.yml	2026-12-29 08:15:32.901368030 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 08:39:15.367015513 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase24-1.87.34
++          name: BMS-Properties-Phase25-1.87.35
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before25/app/build.gradle.kts current/app/build.gradle.kts
+--- before25/app/build.gradle.kts	2026-12-29 08:15:32.898803803 +0000
++++ current/app/build.gradle.kts	2026-12-29 08:39:15.364986697 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 191
+-        versionName = "1.87.34-properties-phase24"
++        versionCode = 192
++        versionName = "1.87.35-properties-phase25"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before25/app/src/main/java/com/bms/studio/MainActivity.kt current/app/src/main/java/com/bms/studio/MainActivity.kt
+--- before25/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-29 07:31:43.255610689 +0000
++++ current/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-29 08:38:05.096560420 +0000
+@@ -1013,8 +1013,12 @@
+     private fun renderAnimation() {
+         val s = ed.scene
+         if (s.renderCamera() == null) { toast("No camera in the scene (Add ▸ Camera)"); return }
+-        val n = s.frameEnd - s.frameStart + 1
+-        Dialogs.confirm(this, "Render Animation", "Render frames ${s.frameStart}–${s.frameEnd} ($n frames) at ${s.renderSize()[0]}×${s.renderSize()[1]} as ${if(s.output6.movie)"MP4 · H.264 · ${s.fps} fps · ${s.output6.bitrate} Mbps · "+(if(s.renderEngine==1)"CPU Path Tracer" else "Raster")+(if(s.renderSize().any{it%2!=0})" (padded to even size)" else "") else if(s.output6.jpeg)"a JPEG sequence" else "a PNG sequence"}?", "Render") {
++        val fmt25=s.output6.format
++        val n=fmt25.count(s.frameStart,s.frameEnd)
++        val dims25=s.renderSize()
++        val area25=fmt25.area(dims25[0],dims25[1])
++        if(fmt25.region && fmt25.crop){dims25[0]=area25.w;dims25[1]=area25.h}
++        Dialogs.confirm(this, "Render Animation", "Render frames ${s.frameStart}–${s.frameEnd} ($n frames, step ${fmt25.step}) at ${dims25[0]}×${dims25[1]} as ${if(s.output6.movie)"MP4 · H.264 · ${"%.3f".format(fmt25.rate(s.fps))} fps · ${s.output6.bitrate} Mbps · "+(if(s.renderEngine==1)"CPU Path Tracer" else "Raster")+(if(dims25.any{it%2!=0})" (padded to even size)" else "") else if(s.output6.jpeg)"a JPEG sequence" else if(fmt25.webp)"a WebP sequence" else "a PNG sequence"}?", "Render") {
+             showDock("render")
+             val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = n; progress = 0 }
+             val label = TextView(this).apply { setTextColor(T.TEXT); text = "Starting…" }
+diff -urN before25/app/src/main/java/com/bms/studio/Movie6.kt current/app/src/main/java/com/bms/studio/Movie6.kt
+--- before25/app/src/main/java/com/bms/studio/Movie6.kt	2026-12-29 07:31:43.256592509 +0000
++++ current/app/src/main/java/com/bms/studio/Movie6.kt	2026-12-29 08:38:05.088807732 +0000
+@@ -35,6 +35,7 @@
+     }
+     private val controls=scene.output6.controls
+     private val source=if(controls.mute)null else linked(ctx,scene)
++    private val timing= com.bms.studio.core.Output25().apply{load(scene.output6.format.json())}
+     private val fps=scene.fps.coerceIn(1,240)
+     private val bitrate=scene.output6.bitrate*1000000
+     private var temp:File?=null
+@@ -68,8 +69,8 @@
+         val fmt=MediaFormat.createVideoFormat("video/avc",w,h).apply{
+             setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+             setInteger(MediaFormat.KEY_BIT_RATE,bitrate)
+-            setInteger(MediaFormat.KEY_FRAME_RATE,fps)
+-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1)
++            setFloat(MediaFormat.KEY_FRAME_RATE,timing.rate(fps).toFloat())
++            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,timing.keyInterval)
+         }
+         val c=MediaCodec.createEncoderByType("video/avc");encoder=c
+         c.configure(fmt,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE)
+@@ -90,7 +91,7 @@
+                     if(info.size>0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG==0){
+                         writer.writeSampleData(track,c.getOutputBuffer(i)!!,info)
+                         ex?.let{reader->
+-                            val time=info.presentationTimeUs+1000000L/fps
++                            val time=info.presentationTimeUs+timing.time(1,fps)
+                             while(reader.sampleTime>=0 && controls.stamp(reader.sampleTime,firstAudio)<time){
+                                 if(controls.stamp(reader.sampleTime,firstAudio)<0L){reader.advance();continue}
+                                 audioData.clear()
+@@ -137,7 +138,7 @@
+                 buffers[2].put(y/2*planes[2].rowStride+x/2*planes[2].pixelStride,(((112*cr-94*cg-18*cb+128) shr 8)+128).toByte())
+             }
+         }
+-        c.queueInputBuffer(i,0,w*h*3/2,count*1000000L/fps,0)
++        c.queueInputBuffer(i,0,w*h*3/2,timing.time(count,fps),0)
+         count++;drain()
+     }
+     fun abort(){
+@@ -148,7 +149,7 @@
+     }
+     fun finish():String{
+         try{
+-            encoder!!.queueInputBuffer(input(),0,0,count*1000000L/fps,MediaCodec.BUFFER_FLAG_END_OF_STREAM)
++            encoder!!.queueInputBuffer(input(),0,0,timing.time(count,fps),MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+             drain(true)
+             mux!!.stop();mux!!.release();mux=null
+             val file=temp!!
+diff -urN before25/app/src/main/java/com/bms/studio/RenderController.kt current/app/src/main/java/com/bms/studio/RenderController.kt
+--- before25/app/src/main/java/com/bms/studio/RenderController.kt	2026-12-28 11:38:14.872152680 +0000
++++ current/app/src/main/java/com/bms/studio/RenderController.kt	2026-12-29 08:38:05.097709061 +0000
+@@ -114,13 +114,15 @@
+         if (busy) { onMessage?.invoke("A render is already running"); return }
+         val s = ed.scene; val start = s.frameStart; val end = s.frameEnd.coerceAtLeast(start); val orig = s.frame
+         val tree = if (s.useCompositor) s.compositor?.copy() else null
+-        val name = s.outputName.ifBlank { "render" }.replace(Regex("[^A-Za-z0-9_.-]"), "_")
++        val fmt=s.output6.format
++        val total=fmt.count(start,end)
++        val name=fmt.base(s.outputName).replace("#","").trim('.').ifBlank{"render"}
+         busy = true; cancel = false; ptCancel.set(false)
+         val movie=if(s.output6.movie)Movie6(act,s,name) else null
+-        val ext=if(s.output6.jpeg)".jpg" else ".png"
++
+         var f = start; var saved = 0; var where = ""
+         fun next() {
+-            if(movie!=null && (cancel || f>end)){
++            if(movie!=null && (cancel || saved>=total)){
+                 val cancelled=cancel
+                 Thread{
+                     val msg=try{if(cancelled){movie.abort();"Cancelled"}else "Saved "+movie.finish()}catch(e:Throwable){"MP4 failed: "+e.message}
+@@ -128,18 +130,20 @@
+                 }.start()
+                 return
+             }
+-            if (cancel || f > end) { busy = false; ed.setFrame(orig); val msg = (if (cancel) "Cancelled. " else "") + "$saved frame(s) saved to $where"; info = msg; onUpdate?.invoke(); finished(msg); return }
++            if (cancel || saved>=total) { busy = false; ed.setFrame(orig); val msg = (if (cancel) "Cancelled. " else "") + "$saved frame(s) saved to $where"; info = msg; onUpdate?.invoke(); finished(msg); return }
+             ed.setFrame(f)
+-            progress(f - start, end - start + 1, "Frame $f")
++            progress(saved,total, "Frame $f")
+             renderFrame { img, err, _ ->
+                 if (img == null) { movie?.abort();busy = false; ed.setFrame(orig); finished("Render failed at frame $f: $err"); return@renderFrame }
+                 raw = img; rawBmp = toBitmap(img)
+                 val frame = f
+                 Thread {
+-                    val res = try { val fin = finalImage(img, tree); if(movie!=null)movie.frame(fin.w,fin.h,fin.toArgb()) else where = savePng(toBitmap(fin), "${name}_${frame.toString().padStart(4, '0')}$ext", name); null } catch (e: Throwable) { e.message ?: e.toString() }
++                    val res = try { val fin = finalImage(img, tree); val data=prepare25(fin.toArgb(),fin.w,fin.h,frame,movie!=null || s.output6.jpeg)
++                        if(movie!=null)movie.frame(data.w,data.h,data.pixels)
++                        else where=savePng(Bitmap.createBitmap(data.pixels,data.w,data.h,Bitmap.Config.ARGB_8888),fmt.filename(s.outputName,frame,s.output6.jpeg),name); null } catch (e: Throwable) { e.message ?: e.toString() }
+                     main.post {
+                         if (res != null) { movie?.abort();busy = false; ed.setFrame(orig); finished("Could not save frame $frame: $res"); return@post }
+-                        saved++; f++; onUpdate?.invoke(); next() }
++                        saved++; if(saved<total)f+=fmt.step; onUpdate?.invoke(); next() }
+                 }.start()
+             }
+         }
+@@ -150,8 +154,35 @@
+     /** Saves the current slot as PNG. Returns a human readable location. */
+     fun saveCurrent(slot: Int): String {
+         val bm = bitmap(slot) ?: throw IllegalStateException("Nothing rendered yet (F12)")
+-        val name = ed.scene.outputName.ifBlank { "render" }.replace(Regex("[^A-Za-z0-9_.-]"), "_") + "_" + ed.scene.frame.toString().padStart(4, '0') + (if(ed.scene.output6.jpeg)".jpg" else ".png")
+-        return savePng(bm, name, null)
++        val s=ed.scene;val fmt=s.output6.format
++        val name=fmt.filename(s.outputName,s.frame,s.output6.jpeg)
++        if(!fmt.region && fmt.channels==0 && !fmt.stamp && !s.output6.jpeg)return savePng(bm,name,null)
++        val pixels=IntArray(bm.width*bm.height)
++        bm.getPixels(pixels,0,bm.width,0,0,bm.width,bm.height)
++        val data=prepare25(pixels,bm.width,bm.height,s.frame,s.output6.jpeg)
++        return savePng(Bitmap.createBitmap(data.pixels,data.w,data.h,Bitmap.Config.ARGB_8888),name,null)
++    }
++    private data class Frame25(val w:Int,val h:Int,val pixels:IntArray)
++    private fun prepare25(src:IntArray,w:Int,h:Int,frame:Int,opaque:Boolean):Frame25{
++        val s=ed.scene;val fmt=s.output6.format
++        val a=fmt.area(w,h)
++        val ww=if(fmt.crop)a.w else w;val hh=if(fmt.crop)a.h else h
++        val result=fmt.pixels(src,w,h,opaque)
++        if(fmt.stamp){
++            val bmp=Bitmap.createBitmap(ww,hh,Bitmap.Config.ARGB_8888)
++            try{
++                bmp.setPixels(result,0,ww,0,0,ww,hh)
++                val canvas=android.graphics.Canvas(bmp)
++                val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
++                paint.textSize=(hh/36f).coerceIn(10f,96f)
++                paint.color=0xb0000000.toInt()
++                canvas.drawRect(0f,hh-1.6f*paint.textSize,ww.toFloat(),hh.toFloat(),paint)
++                paint.color=-1
++                canvas.drawText("Frame $frame  •  ${ww}×$hh  •  ${"%.3f".format(fmt.rate(s.fps))} fps  ${fmt.note}",5f,hh-.4f*paint.textSize,paint)
++                bmp.getPixels(result,0,ww,0,0,ww,hh)
++            }finally{bmp.recycle()}
++        }
++        return Frame25(ww,hh,result)
+     }
+ 
+     /** Android 10+: MediaStore Pictures/BlenderMobileStudio (no permission needed); older: app pictures folder. */
+@@ -159,7 +190,7 @@
+         val rel = "Pictures/BlenderMobileStudio" + (sub?.let { "/$it" } ?: "")
+         if (Build.VERSION.SDK_INT >= 29) {
+             val cv = android.content.ContentValues().apply {
+-                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, file); put(android.provider.MediaStore.Images.Media.MIME_TYPE, if(file.endsWith(".jpg"))"image/jpeg" else "image/png")
++                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, file); put(android.provider.MediaStore.Images.Media.MIME_TYPE, if(file.endsWith(".jpg"))"image/jpeg" else if(file.endsWith(".webp"))"image/webp" else "image/png")
+                 put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, rel); put(android.provider.MediaStore.Images.Media.IS_PENDING, 1) }
+             val cr = act.contentResolver
+             val uri = cr.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: throw IllegalStateException("MediaStore insert failed")
+@@ -173,5 +204,7 @@
+         tmp.outputStream().use { write(bm, file, it) }; if (!tmp.renameTo(f)) { tmp.copyTo(f, true); tmp.delete() }
+         return dir.absolutePath
+     }
+-    private fun write(bm: Bitmap,file:String, os: OutputStream) { if (!bm.compress(if(file.endsWith(".jpg")) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG, ed.scene.output6.quality, os)) throw IllegalStateException("Image encoding failed") }
++    private fun write(bm: Bitmap,file:String, os: OutputStream) { val out=ed.scene.output6
++        if(file.endsWith(".png"))out.format.png(os,bm.width,bm.height){y,row->bm.getPixels(row,0,bm.width,0,y,bm.width,1)}
++        else if(!bm.compress(if(file.endsWith(".jpg"))Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.WEBP,out.quality,os))error("Image encoding failed") }
+ }
+diff -urN before25/app/src/main/java/com/bms/studio/core/Output25.kt current/app/src/main/java/com/bms/studio/core/Output25.kt
+--- before25/app/src/main/java/com/bms/studio/core/Output25.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Output25.kt	2026-12-29 08:37:23.634909684 +0000
+@@ -0,0 +1,108 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++import org.json.JSONObject
++import java.io.*
++import java.util.zip.*
++import kotlin.math.*
++
++class Output25 {
++    var step=1
++    var fractional=false
++    var pixelX=1f
++    var pixelY=1f
++    var region=false
++    var crop=true
++    var left=0f
++    var right=1f
++    var bottom=0f
++    var top=1f
++    var webp=false
++    var channels=0
++    var compression=6
++    var stamp=false
++    var note=""
++    var keyInterval=1
++    fun json()=JSONObject().put("step",step).put("fractional",fractional)
++        .put("x",pixelX.toDouble()).put("y",pixelY.toDouble()).put("region",region).put("crop",crop)
++        .put("left",left.toDouble()).put("right",right.toDouble()).put("bottom",bottom.toDouble()).put("top",top.toDouble())
++        .put("webp",webp).put("channels",channels).put("compression",compression)
++        .put("stamp",stamp).put("note",note).put("key",keyInterval)
++    fun load(j:JSONObject){
++        step=j.optInt("step",1).coerceIn(1,100)
++        fractional=j.optBoolean("fractional",false)
++        pixelX=j.optDouble("x",1.0).toFloat().coerceIn(1f,200f)
++        pixelY=j.optDouble("y",1.0).toFloat().coerceIn(1f,200f)
++        region=j.optBoolean("region",false);crop=j.optBoolean("crop",true)
++        left=j.optDouble("left",0.0).toFloat().coerceIn(0f,.999f)
++        right=j.optDouble("right",1.0).toFloat().coerceIn(min(1f,left+.001f),1f)
++        bottom=j.optDouble("bottom",0.0).toFloat().coerceIn(0f,.999f)
++        top=j.optDouble("top",1.0).toFloat().coerceIn(min(1f,bottom+.001f),1f)
++        webp=j.optBoolean("webp",false);channels=j.optInt("channels",0).coerceIn(0,2)
++        compression=j.optInt("compression",6).coerceIn(0,9)
++        stamp=j.optBoolean("stamp",false);note=j.optString("note","").take(160)
++        keyInterval=j.optInt("key",1).coerceIn(1,30)
++    }
++    fun rate(fps:Int)=fps.coerceIn(1,240)/(if(fractional)1.001 else 1.0)
++    fun time(index:Int,fps:Int)=(index.toLong()*(if(fractional)1001000L else 1000000L))/fps.coerceIn(1,240)
++    fun count(start:Int,end:Int)=((end.toLong()-start).coerceAtLeast(0)/step+1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
++    fun base(raw:String)=raw.take(64).replace(Regex("[^A-Za-z0-9_.#-]"),"_").trim('.').ifBlank{"render"}
++    fun filename(raw:String,frame:Int,jpeg:Boolean):String{
++        val name=base(raw)
++        fun number(n:Int)=(if(frame<0)"-" else "")+abs(frame.toLong()).toString().padStart(n,'0')
++        val pattern=Regex("#+")
++        val stem=if(pattern.containsMatchIn(name))pattern.replace(name){number(it.value.length)} else name+"_"+number(4)
++        return stem+when{jpeg->".jpg";webp->".webp";else->".png"}
++    }
++    data class Area(val x:Int,val y:Int,val w:Int,val h:Int)
++    fun area(w:Int,h:Int):Area{
++        if(!region)return Area(0,0,w,h)
++        val x=(w*left).roundToInt().coerceIn(0,w-1)
++        val y=(h*(1-top)).roundToInt().coerceIn(0,h-1)
++        return Area(x,y,(w*right).roundToInt().coerceIn(x+1,w)-x,(h*(1-bottom)).roundToInt().coerceIn(y+1,h)-y)
++    }
++    fun pixels(src:IntArray,w:Int,h:Int,opaque:Boolean):IntArray{
++        val a=area(w,h)
++        val split=region && crop
++        val dst=if(split)IntArray(a.w*a.h) else src
++        if(!region && !opaque && channels==0)return src
++        for(y in 0 until h)for(x in 0 until w){
++            val inside=x>=a.x && x<a.x+a.w && y>=a.y && y<a.y+a.h
++            if(!inside && split)continue
++            var c=if(inside)src[y*w+x] else 0
++            if(channels==2)c=(((54*(c ushr 16 and 255)+183*(c ushr 8 and 255)+19*(c and 255)+128) shr 8)*0x010101)
++            if(opaque || channels!=0)c=c or (255 shl 24)
++            dst[if(split)(y-a.y)*a.w+x-a.x else y*w+x]=c
++        }
++        return dst
++    }
++    // Stream complete PNG scanlines through one zlib stream. IDAT chunks share its state.
++    fun png(out:OutputStream,w:Int,h:Int,row:(Int,IntArray)->Unit){
++        val os=DataOutputStream(out)
++        os.writeLong(-8552249625308161526L)
++        fun chunk(name:String,data:ByteArray,n:Int=data.size){
++            val type=name.toByteArray()
++            val crc=CRC32();crc.update(type);crc.update(data,0,n)
++            os.writeInt(n);os.write(type);os.write(data,0,n);os.writeInt(crc.value.toInt())
++        }
++        val head=ByteArrayOutputStream()
++        DataOutputStream(head).apply{writeInt(w);writeInt(h);writeByte(8);writeByte(intArrayOf(6,2,0)[channels]);write(byteArrayOf(0,0,0))}
++        chunk("IHDR",head.toByteArray())
++        val count=intArrayOf(4,3,1)[channels]
++        val bytes=ByteArray(w*count+1);val colors=IntArray(w)
++        val z=Deflater(compression);val block=ByteArray(32768)
++        fun emit(){val n=z.deflate(block);if(n>0)chunk("IDAT",block,n)}
++        try{
++            for(y in 0 until h){
++                row(y,colors);var k=1
++                for(c in colors){
++                    bytes[k++]=(c ushr 16).toByte()
++                    if(count>1){bytes[k++]=(c ushr 8).toByte();bytes[k++]=c.toByte()}
++                    if(count==4)bytes[k++]=(c ushr 24).toByte()
++                }
++                z.setInput(bytes);while(!z.needsInput())emit()
++            }
++            z.finish();while(!z.finished())emit()
++        }finally{z.end()}
++        chunk("IEND",byteArrayOf());os.flush()
++    }
++}
+diff -urN before25/app/src/main/java/com/bms/studio/core/Properties6.kt current/app/src/main/java/com/bms/studio/core/Properties6.kt
+--- before25/app/src/main/java/com/bms/studio/core/Properties6.kt	2026-12-29 00:03:08.069398915 +0000
++++ current/app/src/main/java/com/bms/studio/core/Properties6.kt	2026-12-29 08:38:05.085203586 +0000
+@@ -4,6 +4,7 @@
+ import kotlin.math.*
+ 
+ class Output6 {
++    val format=Output25()
+     var jpeg=false
+     var quality=92
+     var movie=false
+@@ -15,9 +16,10 @@
+     var rotation=0f
+     var unit=0
+     val controls=SceneControls()
+-    fun json()=JSONObject().put("jpeg",jpeg).put("quality",quality).put("movie",movie).put("bitrate",bitrate)
++    fun json()=JSONObject().put("format25",format.json()).put("jpeg",jpeg).put("quality",quality).put("movie",movie).put("bitrate",bitrate)
+         .put("pass",pass).put("denoise",denoise.toDouble()).put("env",environment).put("rotation",rotation.toDouble()).put("unit",unit).put("controls",controls.json()).put("hdr",hdr)
+     fun load(j:JSONObject){
++        format.load(j.optJSONObject("format25")?:JSONObject())
+         jpeg=j.optBoolean("jpeg",false);quality=j.optInt("quality",92).coerceIn(1,100)
+         movie=j.optBoolean("movie",false);bitrate=j.optInt("bitrate",8).coerceIn(1,50)
+         pass=j.optInt("pass",0).coerceIn(0,2);denoise=j.optDouble("denoise",0.0).toFloat().coerceIn(0f,1f)
+diff -urN before25/app/src/main/java/com/bms/studio/core/PropertyCopy.kt current/app/src/main/java/com/bms/studio/core/PropertyCopy.kt
+--- before25/app/src/main/java/com/bms/studio/core/PropertyCopy.kt	2026-12-29 07:26:44.055199155 +0000
++++ current/app/src/main/java/com/bms/studio/core/PropertyCopy.kt	2026-12-29 08:38:05.085557568 +0000
+@@ -29,6 +29,7 @@
+             "Output"->{
+                 dst.resX=src.resX;dst.resY=src.resY;dst.resPercent=src.resPercent;dst.fps=src.fps
+                 dst.frameStart=src.frameStart;dst.frameEnd=src.frameEnd
++                dst.outputName=src.outputName;b.format.load(a.format.json())
+                 b.jpeg=a.jpeg;b.quality=a.quality;b.movie=a.movie;b.bitrate=a.bitrate
+             }
+             "World"->{
+diff -urN before25/app/src/main/java/com/bms/studio/core/render/PathTracer.kt current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt
+--- before25/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 08:13:22.313064637 +0000
++++ current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 08:38:05.086201866 +0000
+@@ -187,7 +187,7 @@
+         camX[0] = x.x; camX[1] = x.y; camX[2] = x.z; camY[0] = y.x; camY[1] = y.y; camY[2] = y.z; camZ[0] = z.x; camZ[1] = z.y; camZ[2] = z.z
+         ortho = cd.ortho
+         capture=cd.capture.copy()
+-        val aspect=capture.aspect(w,h)
++        val aspect=capture.aspect(w,h)*scene.output6.format.pixelX/scene.output6.format.pixelY
+         optics=cd.optics.copy();val frame=optics.projection(cd,aspect)
+         halfW=frame.w;halfH=frame.h;shiftX=frame.x;shiftY=frame.y
+         clipStart=cd.clipStart.coerceAtLeast(.0001f);clipEnd=max(clipStart+.001f,cd.clipEnd)
+diff -urN before25/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before25/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 08:15:32.889040847 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 08:39:15.355528053 +0000
+@@ -481,7 +481,7 @@
+         val TAB_KEYWORDS: Map<String, List<String>> = mapOf(
+             "Tool" to listOf("Tool","Workspace","Pin Scene","Filter Add-ons","Stroke","Stabilizer","Falloff","Hardness","Spacing","Pressure","Proportional Editing","Texture","Alpha","Weight","Blend","Mirror","Snap Base","Axis Lock","Grid Step", "Snap", "Orientation", "Pivot", "Brush", "Radius", "Strength", "Symmetry", "Proportional", "Snap (1 m / 15° / 0.1)", "Orientation", "Pivot", "Extend (multi-select)", "3D Cursor Location", "Reset Cursor to World Origin", "Clear All Annotations", "Clear Measurements", "Proportional Editing (Edit Mode)", "Enabled", "Connected Only", "Radius", "Falloff", "Add Object Defaults", "Size", "Segments"),
+             "Render" to listOf("Desktop Cycles","OIDN","OptiX","Combined Light","Emission","MP4","H.264","Adaptive Sampling","Noise Threshold","Bake","Caustics","Linear Denoising","Real-Time Sampling","Screen Tracing","Fast GI Approximation","Shadow Maps","Clamping","Scene Overrides","Trace Steps","Resolution Divisor","Screen Tracing","Reflections","Refraction","Max Roughness","Thickness Scale","Trace Distance Scale","Edge Fade","Diffuse Bounce","Bounce Strength","Ambient Occlusion","Occlusion Samples","Distance Scale","Occlusion Strength","Shadow Lights","Contact Shadows","Filter Radius","Bias Scale","Direct Light","Indirect Light","Render", "Engine", "Path Tracer", "Samples", "Bounces", "Color Management", "AgX", "Filmic", "Exposure", "Gamma", "Denoise", "Bloom", "Render Engine", "Engine", "Render Image (F12)", "Render Animation (Ctrl F12)", "Path Tracer Sampling", "Denoise", "Samples", "Seed", "Clamp Direct", "Clamp Indirect", "Light Paths (Max Bounces)", "Total", "Diffuse", "Glossy", "Transmission", "Transparent", "Color Management", "View Transform", "Look", "Gamma", "Sampling", "Anti-Aliasing", "Shadows", "Soft Shadows (PCF)", "Film", "Exposure", "Camera", "Scene Camera"),
+-            "Output" to listOf("Output", "Resolution", "Frame Start", "Frame End", "FPS", "Format", "PNG", "Aspect", "Format", "Resolution Presets…", "Resolution", "Swap X / Y", "Resolution X", "Resolution Y", "Frame Rate", "Output", "File Name", "Image", "JPEG Quality", "Animation", "Bitrate", "Frame Range", "Frame Start", "End"),
++            "Output" to listOf("Frame Step","WebP","Compression","Pixel Aspect","Frame Rate Presets","Burn In","Stamp","Output Region","Crop","Keyframe Interval","Output", "Resolution", "Frame Start", "Frame End", "FPS", "Format", "PNG", "Aspect", "Format", "Resolution Presets…", "Resolution", "Swap X / Y", "Resolution X", "Resolution Y", "Frame Rate", "Output", "File Name", "Image", "JPEG Quality", "Animation", "Bitrate", "Frame Range", "Frame Start", "End"),
+             "View Layer" to listOf("View Layer", "Passes", "AOV", "Z", "Normal", "Denoising", "View Layer", "Name", "Pass", "Transparent Film", "Collections"),
+             "Scene" to listOf("Scene","Temperature","Keying Set","Unit Scale","Unit System","Rotation","Mass","Time","Mute","Offset","Copy Settings","Custom Properties", "Units", "Gravity", "Rigid Body World", "Substeps", "Solver Iterations", "Active Camera", "Scene", "Name", "Length", "Gravity", "Camera", "MP4 Audio · Choose AAC / M4A…", "Remove Audio"),
+             "World" to listOf("World", "World Nodes", "Use Nodes", "Ray Visibility", "Panorama", "Volume", "Environment Texture", "Animation", "Custom Properties", "Surface", "Background", "Sky", "Nishita", "Preetham", "Hosek", "HDRI", "Ambient", "Surface", "Strength", "Open HDRI · Radiance .hdr…", "Remove HDRI", "Panorama", "Open Panorama…", "Rotation", "Use Sky Texture", "Sky Type", "Sun Elevation", "Sun Rotation", "Sun Disc", "Sun Size", "Sun Intensity", "Altitude", "Air", "Aerosols", "Ozone", "Turbidity", "Ground Albedo"),
+@@ -2376,9 +2376,10 @@
+                 }
+             }
+             "Output" -> {
++                val fmt=out.format
+                 section("Format") { p ->
+                     button(p,"Resolution Presets…"){
+-                        val sizes=listOf(1280 to 720,1920 to 1080,720 to 1280,1080 to 1920,1080 to 1080,3840 to 2160)
++                        val sizes=listOf(1280 to 720,1920 to 1080,720 to 1280,1080 to 1920,1080 to 1080,2560 to 1440,3840 to 2160,2160 to 3840,4096 to 2160)
+                         Dialogs.choice(context,"Resolution",sizes.map{"${it.first} × ${it.second}"}){i->
+                             ed.pushUndo("Resolution");ed.scene.resX=sizes[i].first;ed.scene.resY=sizes[i].second;ed.scene.resPercent=100
+                             builtKey="";ed.changed("scene")
+@@ -2388,22 +2389,57 @@
+                     num(p, "Resolution X", { ed.scene.resX.toFloat() }, { ed.scene.resX = it.toInt().coerceIn(4, 16384) }, 10f, 4f, 16384f, isInt = true)
+                     num(p, "Resolution Y", { ed.scene.resY.toFloat() }, { ed.scene.resY = it.toInt().coerceIn(4, 16384) }, 10f, 4f, 16384f, isInt = true)
+                     num(p, "%", { ed.scene.resPercent.toFloat() }, { ed.scene.resPercent = it.toInt().coerceIn(1, 100) }, 1f, 1f, 100f, isInt = true)
++                    num(p,"Pixel Aspect X",{fmt.pixelX},{fmt.pixelX=it},.01f,1f,200f)
++                    num(p,"Pixel Aspect Y",{fmt.pixelY},{fmt.pixelY=it},.01f,1f,200f)
++                    button(p,"Frame Rate Presets…"){
++                        val rates=listOf(12,15,24,24,25,30,30,48,50,60,60,120)
++                        val fractional=setOf(2,5,9)
++                        Dialogs.choice(context,"Frames per second",rates.mapIndexed{i,v->if(i in fractional)"%.3f".format(v/1.001) else v.toString()}){i->
++                            ed.pushUndo("Frame Rate");ed.scene.fps=rates[i];fmt.fractional=i in fractional
++                            builtKey="";ed.changed("scene");refresh()
++                        }
++                    }
++                    check(p,"FPS Base 1.001",{fmt.fractional}){fmt.fractional=it}
+                     num(p, "Frame Rate", { ed.scene.fps.toFloat() }, { ed.scene.fps = it.toInt().coerceIn(1, 240) }, 1f, 1f, 240f, isInt = true)
+                     label(p, "Render size: ${ed.scene.renderSize()[0]} × ${ed.scene.renderSize()[1]} px")
+                 }
+                 section("Output") { p ->
+                     textRow(p, "File Name", { ed.scene.outputName }) { ed.scene.outputName = it.ifBlank { "render" } }
+-                    choice(p,"Image",listOf("PNG","JPEG"),{if(out.jpeg)1 else 0}){out.jpeg=it==1}
+-                    if(out.jpeg)num(p,"JPEG Quality",{out.quality.toFloat()},{out.quality=it.toInt()},1f,1f,100f,isInt=true)
++                    label(p,"Use #### for frame digits. Example: "+fmt.filename(ed.scene.outputName,ed.scene.frame,out.jpeg))
++                    choice(p,"Image",listOf("PNG","JPEG","WebP"),{if(out.jpeg)1 else if(fmt.webp)2 else 0}){out.jpeg=it==1;fmt.webp=it==2}
++                    choice(p,"Color",listOf("RGBA","RGB","BW"),{fmt.channels}){fmt.channels=it}
++                    if(!out.jpeg && !fmt.webp)num(p,"PNG Compression",{fmt.compression.toFloat()},{fmt.compression=it.roundToInt()},1f,0f,9f,isInt=true)
++                    if(out.jpeg || fmt.webp)num(p,"Image Quality",{out.quality.toFloat()},{out.quality=it.toInt()},1f,1f,100f,isInt=true)
+                     choice(p,"Animation",listOf("Image Sequence","MP4 · H.264"),{if(out.movie)1 else 0}){out.movie=it==1}
+                     if(out.movie){
++                        num(p,"Keyframe Interval",{fmt.keyInterval.toFloat()},{fmt.keyInterval=it.roundToInt()},1f,1f,30f,0," s",true)
+                         num(p,"Bitrate",{out.bitrate.toFloat()},{out.bitrate=it.toInt()},1f,1f,50f,0," Mbps",true)
+                         label(p,"MP4 pads odd dimensions by one pixel. Audio is in Scene. JPEG and MP4 have no alpha.")
+                     }
+                 }
++                section("Output Region",false){p->
++                    check(p,"Enable Region",{fmt.region}){fmt.region=it}
++                    check(p,"Crop to Region",{fmt.crop}){fmt.crop=it}
++                    label(p,"Percent from bottom left. Applied after compositing when saving.")
++                    num(p,"Left",{fmt.left*100},{fmt.left=(it/100).coerceAtMost(fmt.right-.001f)},1f,0f,99.9f)
++                    num(p,"Right",{fmt.right*100},{fmt.right=(it/100).coerceAtLeast(fmt.left+.001f)},1f,.1f,100f)
++                    num(p,"Bottom",{fmt.bottom*100},{fmt.bottom=(it/100).coerceAtMost(fmt.top-.001f)},1f,0f,99.9f)
++                    num(p,"Top",{fmt.top*100},{fmt.top=(it/100).coerceAtLeast(fmt.bottom+.001f)},1f,.1f,100f)
++                    button(p,"Reset Region"){ed.pushUndo("Reset Region");fmt.left=0f;fmt.right=1f;fmt.top=1f;fmt.bottom=0f;builtKey="";ed.changed("scene");refresh()}
++                }
++                section("Stamp",false){p->
++                    check(p,"Burn In",{fmt.stamp}){fmt.stamp=it}
++                    textRow(p,"Note",{fmt.note}){fmt.note=it.take(160)}
++                    label(p,"Adds frame number, resolution, frame rate and note to exported pixels.")
++                }
+                 section("Frame Range") { p ->
++                    num(p,"Frame Step",{fmt.step.toFloat()},{fmt.step=it.roundToInt()},1f,1f,100f,isInt=true)
++                    val total=fmt.count(ed.scene.frameStart,ed.scene.frameEnd)
++                    label(p,"$total frames · %.3f seconds".format(total/fmt.rate(ed.scene.fps)))
++                    label(p,"Step skips frames. MP4 plays the sampled frames at output FPS. Audio stays at normal speed.")
+                     num(p, "Frame Start", { ed.scene.frameStart.toFloat() }, { ed.scene.frameStart = it.toInt().coerceAtMost(ed.scene.frameEnd) }, 1f, isInt = true)
+                     num(p, "End", { ed.scene.frameEnd.toFloat() }, { ed.scene.frameEnd = it.toInt().coerceAtLeast(ed.scene.frameStart) }, 1f, isInt = true)
++                    button(p,"Render Animation…"){onRenderAnim?.invoke()}
+                 }
+             }
+             "View Layer" -> {
+diff -urN before25/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt
+--- before25/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 05:41:17.460513987 +0000
++++ current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 08:38:05.088272552 +0000
+@@ -744,7 +744,9 @@
+     }
+ 
+     private fun drawScene(c: ViewCamera, shading: Shading, overlays: Boolean, w: Int, h: Int, forRender: Boolean, transparent: Boolean) {
+-            c.sceneCamera?.let { c.renderAspect=if(forRender)0f else ed.scene.resX.toFloat()/max(1,ed.scene.resY);c.sceneCamWorld = ed.scene.worldMatrix(it) }
++            c.sceneCamera?.let { val ratio=ed.scene.output6.format.let{it.pixelX/it.pixelY}
++                c.pixelRatio25=if(forRender)ratio else 1f
++                c.renderAspect=if(forRender)0f else ed.scene.resX.toFloat()/max(1,ed.scene.resY)*ratio;c.sceneCamWorld = ed.scene.worldMatrix(it) }
+             c.update()
+             val s = ed.scene
+             val bg = if (shading == Shading.RENDERED) s.worldColor.map { min(1f, it * s.worldStrength * 1.2f + 0.02f) } else if(shading==Shading.SOLID && s.world22.display!=null)s.world22.display!!.toList() else listOf(0.239f, 0.239f, 0.239f)
+diff -urN before25/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt current/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt
+--- before25/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt	2026-12-28 11:38:14.900731227 +0000
++++ current/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt	2026-12-29 08:38:05.086784610 +0000
+@@ -17,6 +17,7 @@
+     /** When set, the view looks through this scene camera. */
+     var sceneCamera: SceneObject? = null
+     var renderAspect=0f
++    var pixelRatio25=1f
+     var sceneCamWorld: FloatArray? = null
+ 
+     val view = FloatArray(16); val proj = FloatArray(16); val vp = FloatArray(16); var invVp = FloatArray(16)
+@@ -26,7 +27,7 @@
+         return Vec3((cos(p) * cos(y)).toFloat(), (cos(p) * sin(y)).toFloat(), sin(p).toFloat()) }
+ 
+     fun update() {
+-        val aspect = width.toFloat() / max(1, height)
++        val aspect = width.toFloat() / max(1, height)*pixelRatio25
+         val sc = sceneCamera; val scw = sceneCamWorld
+         if (sc != null && scw != null) {
+             val cd = sc.camera ?: CameraData()
+diff -urN before25/app/src/test/java/com/bms/studio/core/Phase25Test.kt current/app/src/test/java/com/bms/studio/core/Phase25Test.kt
+--- before25/app/src/test/java/com/bms/studio/core/Phase25Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Phase25Test.kt	2026-12-29 08:39:15.374616557 +0000
+@@ -0,0 +1,55 @@
++package com.bms.studio.core
++import org.junit.Assert.*
++import org.junit.Test
++import java.io.*
++import javax.imageio.ImageIO
++
++class Phase25Test {
++    @Test fun timing(){
++        val f=Output25().apply{step=3;fractional=true}
++        assertEquals(4,f.count(-2,8));assertEquals(1,f.count(5,5))
++        assertEquals(1001000000L,f.time(30000,30))
++        assertEquals(23.976,f.rate(24),.0001)
++    }
++    @Test fun region(){
++        val f=Output25().apply{region=true;left=.5f;top=.5f}
++        assertArrayEquals(intArrayOf(10,11,14,15),f.pixels(IntArray(16){it},4,4,false))
++        f.crop=false
++        val result=f.pixels(IntArray(16){-1},4,4,false)
++        assertEquals(4,result.count{it!=0});assertEquals(-1,result.last())
++    }
++    @Test fun names(){
++        val f=Output25()
++        assertEquals("render_0001.png",f.filename("render",1,false))
++        assertEquals("shot_-003.jpg",f.filename("shot_###",-3,true))
++        f.webp=true
++        assertEquals("frame1234.webp",f.filename("frame##",1234,false))
++        assertFalse(f.filename("../a/b",2,false).contains('/'))
++    }
++    @Test fun png(){
++        val f=Output25()
++        for(mode in 0..2)for(level in listOf(0,6,9)){
++            f.channels=mode;f.compression=level
++            val bytes=ByteArrayOutputStream()
++            f.png(bytes,7,3){y,row->row.fill(if(y==0)0x80ff0000.toInt() else -1)}
++            val data=bytes.toByteArray()
++            assertEquals(intArrayOf(6,2,0)[mode],data[25].toInt())
++            val img=ImageIO.read(ByteArrayInputStream(data))
++            assertEquals(7,img.width);assertEquals(3,img.height)
++            assertEquals(if(mode==0)128 else 255,img.getRGB(0,0) ushr 24)
++            assertEquals(-1,img.getRGB(6,2))
++            if(level==6){val dir=File("build/phase25");dir.mkdirs();File(dir,"mode$mode.png").writeBytes(data)}
++        }
++    }
++    @Test fun serialization(){
++        val s=Scene.defaultScene()
++        s.output6.format.apply{stamp=true;step=4;region=true;note="Test";keyInterval=5;webp=true}
++        val copy=ProjectIO.projectFromString(ProjectIO.projectToString(s)).output6.format
++        assertTrue(copy.webp && copy.region && copy.stamp)
++        assertEquals("Test",copy.note);assertEquals(4,copy.step);assertEquals(5,copy.keyInterval)
++    }
++    @Test fun gray(){
++        val f=Output25().apply{channels=2}
++        assertEquals(0xff363636.toInt(),f.pixels(intArrayOf(0xffff0000.toInt()),1,1,false)[0])
++    }
++}
+diff -urN before25/docs/Properties-Phase25.md current/docs/Properties-Phase25.md
+--- before25/docs/Properties-Phase25.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase25.md	2026-12-29 08:39:15.368782888 +0000
+@@ -0,0 +1,4 @@
++# Output Properties • 1.87.35
++Choose resolution, pixel aspect, frame range and FPS in Output. Fractional rates divide the nominal integer FPS by 1.001 for H.264 timestamps. Frame Step selects every Nth source frame, starting at Start and never exceeding End. Encoded playback stays at output FPS. Audio is not time-stretched. The interactive timeline still uses integer FPS.
++Use #### in File Name for frame digits. PNG uses 8-bit gray, RGB or RGBA with lossless compression level 0–9. WebP and JPEG use Android compression. JPEG and MP4 are opaque. BW converts the displayed RGB values to gray. Pixel aspect changes camera framing, without embedding playback aspect metadata.
++Region coordinates are percentages measured from bottom left. Crop changes the saved dimensions. Without Crop, the exterior is cleared. This post-composite operation does not reduce render cost. Burn In adds visible text. Render Animation saves images or H.264 depending on Animation. Use the Render panel MP4 shortcut to select video. Output destinations remain Android Pictures or Movies under BlenderMobileStudio on recent devices. Hardware limits apply.
+diff -urN before25/tools/check_output25.py current/tools/check_output25.py
+--- before25/tools/check_output25.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/check_output25.py	2026-12-29 08:39:15.376252908 +0000
+@@ -0,0 +1,16 @@
++from pathlib import Path
++import bpy
++assert bpy.app.version[:2]==(4,3)
++s=bpy.context.scene
++s.frame_start=1
++s.frame_end=10
++s.frame_step=3
++s.render.fps=30
++s.render.fps_base=1.001
++assert list(range(s.frame_start,s.frame_end+1,s.frame_step))==[1,4,7,10]
++assert abs(s.render.fps/s.render.fps_base-29.97)<.001
++for mode in range(3):
++    image=bpy.data.images.load(str(Path(f'app/build/phase25/mode{mode}.png').resolve()))
++    assert tuple(image.size)==(7,3)
++    assert abs(image.pixels[4*14+3]-(128/255 if mode==0 else 1))<.01
++print('Blender 4.3 Output PNG and frame rate: OK')
