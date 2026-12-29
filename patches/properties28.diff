@@ -1,0 +1,501 @@
+diff -urN before28/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before28/.github/workflows/viewport.yml	2026-12-29 13:05:36.835387919 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 13:48:30.771486418 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase17-18-1.87.41
++          name: BMS-Properties-Phase28-1.87.42
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before28/app/build.gradle.kts current/app/build.gradle.kts
+--- before28/app/build.gradle.kts	2026-12-29 13:05:36.833564215 +0000
++++ current/app/build.gradle.kts	2026-12-29 13:48:30.769335779 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 198
+-        versionName = "1.87.41-properties-phase17-18"
++        versionCode = 199
++        versionName = "1.87.42-properties-phase28"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before28/app/src/main/java/com/bms/studio/core/Modifiers.kt current/app/src/main/java/com/bms/studio/core/Modifiers.kt
+--- before28/app/src/main/java/com/bms/studio/core/Modifiers.kt	2026-12-29 11:30:04.485023161 +0000
++++ current/app/src/main/java/com/bms/studio/core/Modifiers.kt	2026-12-29 13:47:38.815601787 +0000
+@@ -80,10 +80,10 @@
+         choice5("diagonal","Quad Method","Beauty","Fixed","Fixed Alternate","Shortest","Longest"))),
+     WELD("Weld", "weld", true, null, listOf(choice5("weldMode","Mode","All","Connected"),PSpec("loose","Loose Edges Only",0f,toggle=true),PSpec("dist", "Distance", 0.001f, 0.001f, 0f))),
+     GEOMETRY_NODES("Geometry Nodes", "geonodes", true, "Edit the node tree in the Geometry Nodes workspace (Geometry Node Editor). Instances are always realized.", emptyList()),
+-    CLOTH("Cloth", "cloth", true, "Position-based cloth simulated from the scene start frame (Physics tab: bake). No self-collision.", listOf(
++    CLOTH("Cloth", "cloth", true, "Position-based cloth simulated from the scene start frame (Physics tab: bake).", listOf(
+         PSpec("quality", "Quality Steps", 5f, 1f, 1f, 50f, isInt = true), PSpec("stiffness", "Stiffness", 0.9f, 0.05f, 0f, 1f), PSpec("bending", "Bending", 0.3f, 0.05f, 0f, 1f),
+         PSpec("damping", "Damping", 0.2f, 0.05f, 0f, 1f), PSpec("gravity", "Gravity Factor", 1f, 0.1f, -10f, 10f), PSpec("distance", "Collision Distance", 0.015f, 0.005f, 0f, 1f),
+-        PSpec("pinGroup", "Pin Group (index, 0 = none)", 0f, 1f, 0f, 999f, isInt = true))),
++        PSpec("self28","Self Collision",0f,toggle=true),PSpec("gap28","Self Distance",.015f,.005f,.001f,1f),PSpec("compress28","Compression",1f,.05f,0f,1f),PSpec("shrink28","Shrinking Factor",0f,.01f,-1f,.99f),PSpec("pinGroup", "Pin Group (index, 0 = none)", 0f, 1f, 0f, 999f, isInt = true))),
+     PARTICLES("Particle System", "particles", true, "Emitter particles simulated from the scene start frame. Display: small cubes or an instanced object.", listOf(
+         PSpec("hair","Type",0f,1f,0f,1f,true,choices=listOf("Emitter","Hair")),PSpec("hairLength","Hair Length",.2f,.01f,.001f,100f),PSpec("strandRadius","Root Radius",.005f,.001f,.0001f,1f),PSpec("variation","Length Variation",.25f,.05f,0f,1f),
+         PSpec("count", "Number", 300f, 10f, 0f, Physics.MAX_PARTICLES.toFloat(), isInt = true), PSpec("start", "Frame Start", 1f, 1f, -10000f, 100000f, isInt = true),
+@@ -137,14 +137,14 @@
+     EXPLODE("Explode","particles",true,"Animated face separation along normals",listOf(PSpec("start","Start",1f,1f),PSpec("length","Duration",50f,1f,1f),PSpec("distance","Distance",1f),unit("shrink","Shrink",0f))),
+     WARP("Warp","deform",true,"Select From and To for object warp, or leave both empty for local twist",xyz("c","Center")+xyz("d","Offset")+listOf(PSpec("radius","Radius",2f,0.1f,0.001f),PSpec("angle","Rotation Z",45f,5f),unit("strength","Strength",1f),choice5("fall","Falloff","None","Linear","Smooth","Sharp","Root","Sphere","Inverse Square","Constant","Custom"),vg())+curve20()),
+     CURVE("Curve","deform",true,"Fit selected extent to first spline",listOf(choice5("direction","Deform Axis","X","Y","Z","-X","-Y","-Z"),unit("factor","Strength",1f),vg())),
+-    SOFT_BODY("Soft Body","cloth",true,"Spring preview in world space. Limited to 120 simulated frames.",listOf(PSpec("mass","Mass",1f,0.1f,0.1f,20f),unit("spring","Stiffness",0.6f),unit("damping","Damping",0.1f),unit("goal","Goal"),vg())),
++    SOFT_BODY("Soft Body","cloth",true,"Spring preview in world space. Preview subject to mesh budget.",listOf(PSpec("mass","Mass",1f,0.1f,0.1f,20f),unit("spring","Stiffness",0.6f),unit("damping","Damping",0.1f),PSpec("self28","Self Collision",0f,toggle=true),PSpec("gap28","Self Distance",.015f,.005f,.001f,1f),PSpec("steps28","Steps",4f,1f,1f,8f,true),PSpec("edge28","Use Edges",1f,toggle=true),PSpec("speed28","Speed",1f,.05f,.01f,3f),unit("goal","Goal"),vg())),
+     SKIN("Skin","mesh",true,"Joined mode builds one implicit surface around connected edges.",listOf(
+         PSpec("join","Join Branches",0f,toggle=true),unit("branch","Branch Smoothing",0f),PSpec("shade","Smooth Shading",0f,toggle=true),PSpec("radius","Radius",0.08f,0.01f,0.001f),PSpec("sides","Sides",4f,1f,3f,16f,true))),
+     LATTICE("Lattice","deform",true,"Edit grid points or use corner offsets.",listOf(PSpec("grid","Grid Controls",0f,toggle=true),unit("strength","Grid Strength",1f))+lattice20()+listOf(PSpec("multi","Edit All Corners",0f,toggle=true),PSpec("corner","Corner",1f,1f,1f,8f,true))+xyz("d","Offset")+(1..8).flatMap{xyz("corner"+it,"Corner "+it)}+deformWeights()),
+     LAPLACIAN_DEFORM("Laplacian Deform","deform",true,"Bind before moving anchors. Group controls displacement through adjacent vertices.",listOf(vg(1),iterations5())+xyz("d","Offset")),
+     MESH_DEFORM("Mesh Deform","deform",true,"Harmonic displacement inside a closed cage.",listOf(PSpec("precision","Precision",4f,1f,2f,5f,true),unit("factor","Strength",1f))+deformWeights()),
+     SURFACE_DEFORM("Surface Deform","deform",true,"Follow target motion and normal rotation.",listOf(unit("factor","Strength",1f))+deformWeights()),
+-    DYNAMIC_PAINT("Dynamic Paint","vpaint",true,"Live proximity color from target surface. No bake.",listOf(PSpec("radius","Distance",0.5f,0.1f,0.001f),unit("r","Red",1f),unit("g","Green",0.2f),unit("b","Blue",0f))),
++    DYNAMIC_PAINT("Dynamic Paint","vpaint",true,"Vertex canvas with surface proximity brush.",listOf(PSpec("surface28","Surface",0f,choices=listOf("Paint","Displace","Weight","Waves")),unit("alpha28","Alpha",1f),unit("fade28","Dissolve per Frame",0f),PSpec("erase28","Erase",0f,toggle=true),PSpec("depth28","Displacement",.1f,.01f,-10f,10f),PSpec("radius","Distance",0.5f,0.1f,0.001f),unit("r","Red",1f),unit("g","Green",0.2f),unit("b","Blue",0f))),
+     MESH_TO_VOLUME("Mesh to Volume","mesh",true,"Local density grid with a surface preview. Use a closed mesh.",listOf(
+         PSpec("density","Density",1f,.05f,0f,100f),PSpec("band","Interior Band Width",.2f,.01f,0f),
+         PSpec("fill","Fill Volume",1f,toggle=true),choice5("resolution","Resolution","Voxel Size","Voxel Amount"),
+@@ -187,6 +187,7 @@
+ }
+ 
+ class Modifier(var type: ModType, var name: String = type.label) {
++    var paint28:Map<Int,FloatArray> = emptyMap()
+     var render=true
+     var cage=false
+     var show = true          // show in viewport
+@@ -208,9 +209,9 @@
+     var offsetRef = 0L
+     var ref = 0L
+     operator fun get(k: String): Float = p[k] ?: type.specs.firstOrNull { it.key == k }?.def ?: 0f
+-    fun signature(selfId: Long = 0L): String = Simulation15.signature(this,selfId)+"cache"+System.identityHashCode(cache14)+"tex$texture13."+ImageLib.get(texture13)?.version+System.identityHashCode(binding).toString()+(drawing?.let{"draw"+it.version+"@"+(GeoContext.scene()?.frame?:1)}?:"")+System.identityHashCode(vdbData).toString()+Generate12.dependencies(this,selfId) + (if (type == ModType.ARMATURE) armDep(selfId) else "") + (if (type == ModType.BOOLEAN || type==ModType.VOLUME_TO_MESH || type==ModType.MESH_TO_VOLUME) boolDep(selfId) else "") + (if (type in Cache14.types || type in Stroke14.types || type == ModType.STROKE_NOISE || type == ModType.GP_BUILD || type == ModType.WAVE || type == ModType.BUILD || type==ModType.SOFT_BODY || type==ModType.MESH_DEFORM || type==ModType.SURFACE_DEFORM || type==ModType.EXPLODE || type==ModType.OCEAN) "f" + (GeoContext.scene()?.frame ?: 1) else "") + (if (type == ModType.SHRINKWRAP || type in Stack5.targets) boolDep(selfId) else "") + (if (type == ModType.CLOTH || type == ModType.PARTICLES) Physics.depKey(GeoContext.scene(), selfId) + "r$ref" else "") + type.name + render + cage + show + showEdit + p.entries.joinToString(",") { it.key + "=" + it.value } +
++    fun signature(selfId: Long = 0L): String = Simulation15.signature(this,selfId)+"cache"+System.identityHashCode(cache14)+"tex$texture13."+ImageLib.get(texture13)?.version+System.identityHashCode(binding).toString()+(drawing?.let{"draw"+it.version+"@"+(GeoContext.scene()?.frame?:1)}?:"")+System.identityHashCode(vdbData).toString()+Generate12.dependencies(this,selfId) + (if (type == ModType.ARMATURE) armDep(selfId) else "") + (if (type == ModType.BOOLEAN || type==ModType.VOLUME_TO_MESH || type==ModType.MESH_TO_VOLUME) boolDep(selfId) else "") + (if (type==ModType.DYNAMIC_PAINT || type in Cache14.types || type in Stroke14.types || type == ModType.STROKE_NOISE || type == ModType.GP_BUILD || type == ModType.WAVE || type == ModType.BUILD || type==ModType.SOFT_BODY || type==ModType.MESH_DEFORM || type==ModType.SURFACE_DEFORM || type==ModType.EXPLODE || type==ModType.OCEAN) "f" + (GeoContext.scene()?.frame ?: 1) else "") + (if (type == ModType.SHRINKWRAP || type in Stack5.targets) boolDep(selfId) else "") + (if (type == ModType.CLOTH || type == ModType.PARTICLES) Physics.depKey(GeoContext.scene(), selfId) + "r$ref" else "") + type.name + render + cage + show + showEdit + p.entries.joinToString(",") { it.key + "=" + it.value } +
+         (tree?.let { "T" + System.identityHashCode(it) + "v" + it.version + GeoNodes.depKey(it) } ?: "")
+-    fun copy(): Modifier = Modifier(type, name).also { it.render=render;it.cage=cage;it.show = show; it.showEdit = showEdit; it.expanded = expanded; it.p.putAll(p); it.tree = tree?.copy(); it.ref = ref; it.offsetRef = offsetRef;it.cache14=cache14;it.projectors14=projectors14.clone();it.texture13=texture13;it.binding=binding;it.drawing=drawing?.copy();it.vdbData=vdbData;it.startCap=startCap;it.endCap=endCap }
++    fun copy(): Modifier = Modifier(type, name).also { it.paint28=paint28;it.render=render;it.cage=cage;it.show = show; it.showEdit = showEdit; it.expanded = expanded; it.p.putAll(p); it.tree = tree?.copy(); it.ref = ref; it.offsetRef = offsetRef;it.cache14=cache14;it.projectors14=projectors14.clone();it.texture13=texture13;it.binding=binding;it.drawing=drawing?.copy();it.vdbData=vdbData;it.startCap=startCap;it.endCap=endCap }
+     private fun boolDep(selfId: Long): String {
+         val s = GeoContext.scene() ?: return "b$ref"
+         if(type==ModType.BOOLEAN && this["operand"]>.5f){
+diff -urN before28/app/src/main/java/com/bms/studio/core/Physics.kt current/app/src/main/java/com/bms/studio/core/Physics.kt
+--- before28/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-29 12:06:59.438475656 +0000
++++ current/app/src/main/java/com/bms/studio/core/Physics.kt	2026-12-29 13:47:38.816535939 +0000
+@@ -17,13 +17,14 @@
+     var shape = CShape.BOX
+     var bounce = 0.3f
+     var friction = 0.3f
++    var clothDamp28=0f
+     var thickness = 0.02f
+-    fun copy() = Collision().also { it.shape = shape; it.bounce = bounce; it.friction = friction; it.thickness = thickness }
+-    fun sig() = "$shape$bounce$friction$thickness"
++    fun copy() = Collision().also { it.clothDamp28=clothDamp28;it.shape = shape; it.bounce = bounce; it.friction = friction; it.thickness = thickness }
++    fun sig() = "$shape$bounce$friction$thickness$clothDamp28"
+ }
+ 
+ /** World-space collision shape. */
+-class Collider(val id: Long, val shape: CShape, var min: Vec3, var max: Vec3, val bounce: Float, val friction: Float, val thickness: Float) {
++class Collider(val id: Long, val shape: CShape, var min: Vec3, var max: Vec3, val bounce: Float, val friction: Float, val thickness: Float,val clothDamp28:Float=0f) {
+     val center get() = (min + max) * 0.5f
+     val radius get() = max((max.x - min.x), max((max.y - min.y), (max.z - min.z))) * 0.5f
+     /** Pushes [p] out of the shape. Returns the outward normal when a collision happened. */
+@@ -85,7 +86,7 @@
+         return lo to hi
+     }
+     fun colliders(s: Scene, exclude: Long): List<Collider> = s.objects.filter { Simulation15.collider(it)!=null && it.id != exclude && s.isVisible(it) }.mapNotNull { o ->
+-        val c = Simulation15.collider(o)?:return@mapNotNull null; worldBounds(s, o)?.let { (lo, hi) -> Collider(o.id, c.shape, lo, hi, c.bounce, c.friction, c.thickness) } }
++        val c = Simulation15.collider(o)?:return@mapNotNull null; worldBounds(s, o)?.let { (lo, hi) -> Collider(o.id, c.shape, lo, hi, c.bounce, c.friction, c.thickness,c.clothDamp28) } }
+     fun colliderKey(s: Scene, exclude: Long): String = s.objects.filter { Simulation15.collider(it)!=null && it.id != exclude }.joinToString(";") { o ->
+         o.id.toString() + Simulation15.collider(o)?.sig() + s.worldMatrix(o).contentToString() + (o.baseMesh()?.version ?: 0) }
+     private fun dtSub(s: Scene) = 1f / max(1, s.fps) / max(1, s.substeps)
+@@ -210,7 +211,7 @@
+     }
+     private fun stepCloth(s: Scene, st: ClothState, md: Modifier, target: FloatArray, pin: FloatArray?, cols: List<Collider>, effs: List<Effectors.Eff> = emptyList(), selfId: Long = 0L) {
+         val dt = dtSub(s); val n = st.pos.size / 3; val p = st.pos; val q = st.prev
+-        val damp = md["damping"].coerceIn(0f, 1f) * 0.1f; val g = s.gravity * md["gravity"]
++        val damp = md["damping"].coerceIn(0f, 1f) * 0.1f; val g = if(s.useGravity)s.gravity * md["gravity"] else Vec3.ZERO
+         for (i in 0 until n) { val pw = pin?.get(i) ?: 0f; if (pw > 0.5f) { q[i * 3] = target[i * 3]; q[i * 3 + 1] = target[i * 3 + 1]; q[i * 3 + 2] = target[i * 3 + 2]; p[i * 3] = q[i * 3]; p[i * 3 + 1] = q[i * 3 + 1]; p[i * 3 + 2] = q[i * 3 + 2]; continue }
+             val ef = if (effs.isEmpty()) Vec3.ZERO else Effectors.force(s, effs, Vec3(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]),
+                 Vec3(p[i * 3] - q[i * 3], p[i * 3 + 1] - q[i * 3 + 1], p[i * 3 + 2] - q[i * 3 + 2]) / dt, selfId, Effectors.Target.CLOTH)
+@@ -222,14 +223,16 @@
+                 val wa = if ((pin?.get(a) ?: 0f) > 0.5f) 0f else 1f; val wb = if ((pin?.get(b) ?: 0f) > 0.5f) 0f else 1f; if (wa + wb == 0f) continue
+                 val dx = p[b * 3] - p[a * 3]; val dy = p[b * 3 + 1] - p[a * 3 + 1]; val dz = p[b * 3 + 2] - p[a * 3 + 2]
+                 val l = sqrt(dx * dx + dy * dy + dz * dz); if (l < 1e-9f) continue
+-                val k = if (e < st.bendStart) ks else kb; val c = (l - rest[e]) / l * k / (wa + wb)
++                val k = if (e < st.bendStart) ks else kb; val goal=rest[e]*(1f-md["shrink28"]); val c = (l - goal) / l * k * (if(l<goal)md["compress28"] else 1f) / (wa + wb)
+                 p[a * 3] += dx * c * wa; p[a * 3 + 1] += dy * c * wa; p[a * 3 + 2] += dz * c * wa
+                 p[b * 3] -= dx * c * wb; p[b * 3 + 1] -= dy * c * wb; p[b * 3 + 2] -= dz * c * wb }
++            if(it==iters-1 && md["self28"]>.5f)Physics28.separate(p,pin,sp,md["gap28"])
+             if (cols.isNotEmpty()) for (i in 0 until n) { val v = Vec3(p[i * 3], p[i * 3 + 1], p[i * 3 + 2])
+                 for (c in cols) { val (np, nn) = c.pushOut(v, md["distance"]) ?: continue
+                     p[i * 3] = np.x; p[i * 3 + 1] = np.y; p[i * 3 + 2] = np.z
+                     // friction: damp the tangential motion by moving the previous position
+                     val vel = Vec3(np.x - q[i * 3], np.y - q[i * 3 + 1], np.z - q[i * 3 + 2]); val vt = vel - nn * vel.dot(nn); val f = c.friction.coerceIn(0f, 1f)
++                    for(k in 0..2)q[i*3+k]+=nn[k]*vel.dot(nn)*c.clothDamp28
+                     q[i * 3] += vt.x * f; q[i * 3 + 1] += vt.y * f; q[i * 3 + 2] += vt.z * f } }
+         }
+     }
+diff -urN before28/app/src/main/java/com/bms/studio/core/Physics28.kt current/app/src/main/java/com/bms/studio/core/Physics28.kt
+--- before28/app/src/main/java/com/bms/studio/core/Physics28.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Physics28.kt	2026-12-29 13:46:58.719238342 +0000
+@@ -0,0 +1,93 @@
++package com.bms.studio.core
++import kotlin.math.*
++import org.json.JSONArray
++
++object Physics28{
++    fun separate(p:FloatArray,pin:FloatArray?,edges:IntArray,d:Float){
++        if(d<=0f)return
++        fun pair(a:Int,b:Int)=(min(a,b).toLong() shl 32) or max(a,b).toLong()
++        val skip=HashSet<Long>()
++        for(i in edges.indices step 2)skip.add(pair(edges[i],edges[i+1]))
++        val cells=HashMap<Triple<Int,Int,Int>,MutableList<Int>>()
++        fun point(i:Int)=Vec3(p[3*i],p[3*i+1],p[3*i+2])
++        for(i in 0 until p.size/3){
++            val pos=point(i)
++            val x=floor(pos.x/d).toInt();val y=floor(pos.y/d).toInt();val z=floor(pos.z/d).toInt()
++            val wi=if((pin?.getOrNull(i)?:0f)>.5f)0f else 1f
++            for(a in x-1..x+1)for(b in y-1..y+1)for(c in z-1..z+1){
++                val ids=cells[Triple(a,b,c)]?:continue
++                for(j in ids){
++                    if(pair(i,j) in skip)continue
++                    val delta=point(i)-point(j);val len=delta.length()
++                    if(len>=d)continue
++                    val wj=if((pin?.getOrNull(j)?:0f)>.5f)0f else 1f
++                    if(wi+wj==0f)continue
++                    val correction=(if(len>1e-7f)delta/len else Vec3.Z)*((d-len)/(wi+wj))
++                    for(k in 0..2){p[3*i+k]+=wi*correction[k];p[3*j+k]-=wj*correction[k]}
++                }
++            }
++            cells.getOrPut(Triple(x,y,z)){arrayListOf()}.add(i)
++        }
++    }
++    fun mass(o:SceneObject,s:Scene,density:Float):Float{
++        val m=requireNotNull(o.mesh)
++        var vol=0.0
++        for(f in m.faces)for(i in 1 until f.size-1)vol+=m.verts[f[0]].dot(m.verts[f[i]].cross(m.verts[f[i+1]])).toDouble()/6
++        val w=s.worldMatrix(o)
++        val det=M4.transformDir(w,Vec3.X).dot(M4.transformDir(w,Vec3.Y).cross(M4.transformDir(w,Vec3.Z)))
++        return abs(vol*det*density).toFloat()
++    }
++    fun bake(s:Scene,id:Long,index:Int):Map<Int,FloatArray>{
++        val o=requireNotNull(s.byId(id));val m=requireNotNull(o.mesh)
++        val d=o.modifiers[index];val brush=requireNotNull(s.byId(d.ref)){"Choose a brush"}
++        val src=requireNotNull(brush.mesh)
++        require(src.faces.isNotEmpty()){"Brush needs faces"}
++        val frames=s.frameEnd.toLong()-s.frameStart+1
++        require(frames>0 && frames*max(1,m.verts.size)<=2000000){"Reduce frame range or canvas resolution"}
++        val result=linkedMapOf<Int,FloatArray>()
++        val strength=FloatArray(m.verts.size)
++        val velocity=FloatArray(strength.size)
++        val edges=m.edges()
++        for(f in s.frameStart..s.frameEnd){
++            if(Thread.currentThread().isInterrupted)throw InterruptedException()
++            s.frame=f;Anim.evaluate(s,f.toFloat())
++            val tree=ModifiersP5.treeOf(src,M4.mul(M4.invert(s.worldMatrix(o)),s.worldMatrix(brush)))
++            val wave=d["surface28"]==3f
++            if(wave){
++                val sum=FloatArray(strength.size);val n=IntArray(sum.size)
++                for(k in edges.indices step 2){
++                    val i=edges[k];val j=edges[k+1]
++                    sum[i]+=strength[j]-strength[i];sum[j]+=strength[i]-strength[j];n[i]++;n[j]++
++                }
++                for(i in sum.indices)velocity[i]=(velocity[i]+sum[i]*.35f/max(1,n[i]))*.95f
++            }
++            for(i in strength.indices){
++                val dist=sqrt(tree.nearest(m.verts[i])?.dist2?:continue)
++                val hit=(1f-dist/d["radius"].coerceAtLeast(.0001f)).coerceIn(0f,1f)*d["alpha28"]
++                val prev=strength[i]*(1f-d["fade28"])
++                strength[i]=when{
++                    d["erase28"]>.5f->max(0f,prev-hit)
++                    wave->(prev+velocity[i]+hit*.1f).coerceIn(-1f,1f)
++                    else->prev+(1f-prev)*hit
++                }
++            }
++            result[f]=strength.clone()
++        }
++        return result
++    }
++    fun apply(m:Mesh,d:Modifier,levels:FloatArray){
++        require(m.verts.size==levels.size){"Rebake after topology changes"}
++        when(d["surface28"].toInt()){
++            1,3->{val normals=m.vertexNormals();for(i in levels.indices)m.verts[i]=m.verts[i]+normals[i]*(levels[i]*d["depth28"]);m.touchPositions()}
++            2->{m.groups.removeAll{it.name=="dp_weight"};m.groups.add(VGroup("dp_weight",levels.clone()))}
++            else->{VertexPaint.ensure(m);val rgb=floatArrayOf(d["r"],d["g"],d["b"]);val colors=m.vcol!!
++                for(i in levels.indices)for(j in 0..2)colors[i*3+j]+=(rgb[j]-colors[i*3+j])*levels[i]}
++        }
++    }
++    fun json(data:Map<Int,FloatArray>)=JSONArray().also{arr->for((f,v) in data){
++        val row=JSONArray().put(f);v.forEach{row.put(it.toDouble())};arr.put(row)
++    }}
++    fun read(arr:JSONArray)=linkedMapOf<Int,FloatArray>().also{out->for(i in 0 until arr.length()){
++        val row=arr.getJSONArray(i);out[row.getInt(0)]=FloatArray(row.length()-1){row.getDouble(it+1).toFloat()}
++    }}
++}
+diff -urN before28/app/src/main/java/com/bms/studio/core/ProjectIO.kt current/app/src/main/java/com/bms/studio/core/ProjectIO.kt
+--- before28/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 13:04:20.654306666 +0000
++++ current/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 13:47:38.817574641 +0000
+@@ -191,10 +191,11 @@
+             o.rigidBody?.let { r -> j.put("rigidBody", PhysicsIO.rbToJson(r)) }
+             o.rbConstraint?.let { c -> j.put("rbConstraint", PhysicsIO.rbcToJson(c)) }
+             o.field?.let { f -> j.put("field", PhysicsIO.fieldToJson(f)) }
+-            o.collision?.let { c -> j.put("collision", JSONObject().put("shape", c.shape.name).put("bounce", c.bounce.toDouble()).put("friction", c.friction.toDouble()).put("thickness", c.thickness.toDouble())) }
++            o.collision?.let { c -> j.put("collision", JSONObject().put("shape", c.shape.name).put("bounce", c.bounce.toDouble()).put("friction", c.friction.toDouble()).put("clothDamp28",c.clothDamp28.toDouble()).put("thickness", c.thickness.toDouble())) }
+             if (o.constraints.isNotEmpty()) j.put("constraints", JSONArray().also { a -> o.constraints.forEach { a.put(conToJson(it)) } })
+             if (o.modifiers.isNotEmpty()) j.put("modifiers", JSONArray().also { a -> o.modifiers.forEach { md -> a.put(JSONObject().put("type", md.type.name).put("name", md.name)
+                 .also{jmod->md.cache14?.let{bytes->jmod.put("cache14",com.bms.studio.core.py.B64.encode(bytes,false).toString(Charsets.US_ASCII))}
++                    if(md.paint28.isNotEmpty())jmod.put("paint28",Physics28.json(md.paint28))
+                     if(md.type==ModType.UV_PROJECT)jmod.put("projectors14",JSONArray().also{list->md.projectors14.forEach{list.put(it)}})
+                     if(md.texture13!=0L)jmod.put("texture13",md.texture13);md.binding?.let{jmod.put("bind13",it.json())};md.drawing?.let{jmod.put("drawing43",it.json())};md.vdbData?.let{bytes->jmod.put("densityVdb",com.bms.studio.core.py.B64.encode(bytes,false).toString(Charsets.US_ASCII))}}
+                 .put("startCap",md.startCap).put("endCap",md.endCap).put("offsetRef",md.offsetRef).put("render",md.render).put("cage",md.cage).put("show", md.show).put("showEdit", md.showEdit).put("expanded", md.expanded).put("p", JSONObject().also { pj -> md.p.forEach { (k, v) -> pj.put(k, v.toDouble()) } }).also { mj -> md.tree?.let { mj.put("tree", treeToJson(it)) }; if (md.ref != 0L) mj.put("ref", md.ref) }) } })
+@@ -278,7 +279,7 @@
+             oj.optJSONObject("rbConstraint")?.let { r -> o.rbConstraint = PhysicsIO.rbcFromJson(r) }
+             oj.optJSONObject("field")?.let { r -> o.field = PhysicsIO.fieldFromJson(r) }
+             oj.optJSONObject("collision")?.let { r -> o.collision = Collision().also { c -> c.shape = runCatching { CShape.valueOf(r.optString("shape")) }.getOrDefault(CShape.BOX)
+-                c.bounce = r.optDouble("bounce", 0.3).toFloat(); c.friction = r.optDouble("friction", 0.3).toFloat(); c.thickness = r.optDouble("thickness", 0.02).toFloat() } }
++                c.bounce = r.optDouble("bounce", 0.3).toFloat(); c.friction = r.optDouble("friction", 0.3).toFloat(); c.clothDamp28=r.optDouble("clothDamp28",0.0).toFloat();c.thickness = r.optDouble("thickness", 0.02).toFloat() } }
+             oj.optJSONArray("constraints")?.let { a -> for (k in 0 until a.length()) conFromJson(a.getJSONObject(k))?.let { o.constraints.add(it) } }
+             oj.optJSONArray("modifiers")?.let { a -> for (i2 in 0 until a.length()) { val mj = a.getJSONObject(i2)
+                 val type = try { ModType.valueOf(mj.getString("type")) } catch (_: Exception) { null } ?: continue
+@@ -292,6 +293,7 @@
+                     require(packed.length<=22369624){"Cache too large"}
+                     md.cache14=com.bms.studio.core.py.B64.decode(packed.toByteArray(Charsets.US_ASCII),false)
+                 }
++                mj.optJSONArray("paint28")?.let{md.paint28=Physics28.read(it)}
+                 mj.optJSONArray("projectors14")?.let{list->md.projectors14=LongArray(9){list.optLong(it,0L)}}
+                 md.texture13=mj.optLong("texture13",0L)
+                 md.binding=mj.optJSONObject("bind13")?.let{Bind13.read(it)}
+diff -urN before28/app/src/main/java/com/bms/studio/core/Stack5.kt current/app/src/main/java/com/bms/studio/core/Stack5.kt
+--- before28/app/src/main/java/com/bms/studio/core/Stack5.kt	2026-12-28 16:53:36.615088651 +0000
++++ current/app/src/main/java/com/bms/studio/core/Stack5.kt	2026-12-29 13:47:38.818284612 +0000
+@@ -83,18 +83,21 @@
+                 val scene=GeoContext.scene()
+                 val owner=scene?.byId(GeoContext.current())
+                 val world=if(scene!=null && owner!=null)scene.worldMatrix(owner) else M4.identity()
+-                val steps=(frame.toInt()-(scene?.frameStart?:1)).coerceIn(0,120)
++                val steps=(frame.toInt()-(scene?.frameStart?:1)).coerceAtLeast(0)
+                 require(v.size.toLong()*steps<1200000){"Reduce the mesh for Soft Body preview"}
+                 val state=SoftBodySolver.init(m)
+                 for(i in v.indices){
+                     val p=M4.transformPoint(world,v[i])
+                     for(j in 0..2){state.rest[3*i+j]=p[j];state.pos[3*i+j]=p[j]}
+                 }
+-                val config=SoftBodySolver.Params(mass=d["mass"],stiffness=d["spring"],damping=d["damping"],goalStrength=d["goal"],substeps=4)
++                val config=SoftBodySolver.Params(mass=d["mass"],stiffness=d["spring"],damping=d["damping"],goalStrength=d["goal"],substeps=d["steps28"].toInt(),useEdges=d["edge28"]>.5f,gravity=if(scene?.useGravity==false)Vec3.ZERO else scene?.gravity?:Vec3(0f,0f,-9.81f))
+                 val obstacles=if(scene!=null && owner!=null)Physics.colliders(scene,owner.id) else emptyList()
+                 val dt=1f/max(12,scene?.fps?:24)
+                 val g=group()
+-                repeat(steps){SoftBodySolver.step(state,dt,config,g,obstacles)}
++                repeat(steps){
++                    SoftBodySolver.step(state,dt*d["speed28"],config,g,obstacles)
++                    if(d["self28"]>.5f)Physics28.separate(state.pos,null,state.edges,d["gap28"])
++                }
+                 val inverse=M4.invert(world)
+                 require(state.pos.all{it.isFinite()}){"Unstable spring settings"}
+                 for(i in v.indices)v[i]=M4.transformPoint(inverse,Vec3(state.pos[i*3],state.pos[i*3+1],state.pos[i*3+2]))
+@@ -251,6 +254,7 @@
+     private fun target(m:Mesh,d:Modifier){
+         val scene=requireNotNull(GeoContext.scene()){"Missing scene"}
+         val owner=requireNotNull(scene.byId(GeoContext.current()))
++        if(d.type==ModType.DYNAMIC_PAINT)d.paint28[scene.frame]?.let{Physics28.apply(m,d,it);return}
+         val target=requireNotNull(scene.byId(d.ref)){"Choose a target object"}
+         require(target!==owner){"Select another object"}
+         val xf=M4.mul(M4.invert(scene.worldMatrix(owner)),scene.worldMatrix(target))
+@@ -331,13 +335,10 @@
+         }
+         require(src.faces.isNotEmpty()){"Target has no faces"}
+         val tree=ModifiersP5.treeOf(src,xf)
+-        VertexPaint.ensure(m)
+-        val rgb=floatArrayOf(d["r"],d["g"],d["b"])
+-        for(i in m.verts.indices){
+-            val dist=sqrt(tree.nearest(m.verts[i])?.dist2?:continue)
+-            val f=(1f-dist/d["radius"]).coerceIn(0f,1f)
+-            val color=m.vcol!!
+-            for(j in 0..2)color[i*3+j]+=(rgb[j]-color[i*3+j])*f
++        val levels=FloatArray(m.verts.size){i->
++            val dist=sqrt(tree.nearest(m.verts[i])?.dist2?:Float.MAX_VALUE)
++            (1f-dist/d["radius"]).coerceIn(0f,1f)*d["alpha28"]
+         }
++        Physics28.apply(m,d,levels)
+     }
+ }
+diff -urN before28/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before28/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 13:04:58.954687177 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 13:48:06.053857985 +0000
+@@ -4943,13 +4943,58 @@
+     }
+ 
+     // ----------------------------------------------------------------- Phase 7: physics & particles
++    private var paintJob28:Thread?=null
++    private fun paintPanel28(o:SceneObject){
++        section("Dynamic Paint"){p->
++            val md=o.modifiers.firstOrNull{it.type==ModType.DYNAMIC_PAINT}
++            if(md==null){
++                button(p,"Add Canvas"){ed.addModifier(ModType.DYNAMIC_PAINT,o);builtKey="";refresh()}
++                return@section
++            }
++            val scene=ed.scene
++            val brushes=scene.objects.filter{it!==o && it.mesh!=null}
++            fun update(){o.invalidateEval();ed.dirty=true;builtKey="";ed.changed("scene");refresh()}
++            if(paintJob28!=null){
++                button(p,"Cancel Bake"){paintJob28?.interrupt();paintJob28=null;update()}
++                return@section
++            }
++            if(md.paint28.isEmpty()){
++                choice(p,"Brush Object",listOf("None")+brushes.map{it.name},{brushes.indexOfFirst{it.id==md.ref}+1}){md.ref=brushes.getOrNull(it-1)?.id?:0L;update()}
++                specUI(p,md,o)
++                label(p,"Vertex canvas · base meshes · animated transforms · scene range")
++                button(p,"Bake Dynamic Paint"){
++                    val data=synchronized(ed){ProjectIO.sceneToJson(scene)}
++                    val index=o.modifiers.indexOf(md)
++                    val job=Thread{
++                        val thread=Thread.currentThread()
++                        val result=runCatching{Physics28.bake(ProjectIO.sceneFromJson(data),o.id,index)}
++                        post{
++                            if(paintJob28===thread){
++                                paintJob28=null
++                                if(scene===ed.scene && o.modifiers.contains(md)){
++                                    result.fold({frames->ed.pushUndo("Bake Dynamic Paint");md.paint28=frames},{toast(it.message?:"Bake failed")})
++                                    update()
++                                }
++                            }
++                        }
++                    }
++                    paintJob28=job;job.start();builtKey="";refresh()
++                }
++            }else{
++                label(p,"Baked frames · "+md.paint28.size)
++                button(p,"Free Bake"){ed.pushUndo("Free Dynamic Paint");md.paint28=emptyMap();update()}
++            }
++            button(p,"Remove Canvas"){ed.removeModifier(o,o.modifiers.indexOf(md));builtKey="";refresh()}
++        }
++    }
+     private fun buildPhysics(a: SceneObject?) {
+         val sc = ed.scene
+         if (a != null && a.hasGeometry) {
++            if(a.type==ObjectType.MESH)paintPanel28(a)
+             if(a.type==ObjectType.MESH)section("Soft Body"){p->
+                 val soft=a.modifiers.firstOrNull{it.type==ModType.SOFT_BODY}
+                 if(soft==null)button(p,"Add Soft Body"){ed.addModifier(ModType.SOFT_BODY,a);builtKey="";refresh()}
+-                else {specUI(p,soft,a);label(p,"Spring preview up to 120 frames.")}
++                else {specUI(p,soft,a);button(p,"Remove Soft Body"){ed.removeModifier(a,a.modifiers.indexOf(soft));builtKey="";refresh()}}
+             }
+             section("Rigid Body") { p ->
+                 val rb = a.rigidBody
+@@ -4963,6 +5008,12 @@
+                     check(p, "Dynamic", { rb.enabled }) { ch { rb.enabled = it } }
+                     check(p, "Animated", { rb.kinematic }) { re { rb.kinematic = it } }
+                     if (rb.type == RBType.ACTIVE) sc.output6.controls.let{u->num(p,"Mass",{rb.mass*u.massFactor},{v->ch{rb.mass=(v/u.massFactor).coerceAtLeast(.001f)}},.1f*u.massFactor,.001f*u.massFactor,digits=5,suffix=listOf(" kg"," g"," t"," lb"," oz")[u.mass])}
++                    if(a.mesh!=null && rb.type==RBType.ACTIVE)button(p,"Calculate Mass · Closed Mesh"){
++                        Dialogs.choice(context,"Density (kg/m³)",listOf("Wood · 700","Water · 1000","Concrete · 2400","Steel · 7850")){i->
++                            val mass=Physics28.mass(a,sc,listOf(700f,1000f,2400f,7850f)[i])
++                            if(mass.isFinite() && mass>0f){ed.pushUndo("Calculate Mass");re{rb.mass=mass;sc.phys.clear();ed.dirty=true}}else toast("Check mesh volume")
++                        }
++                    }
+                     choice(p, "Shape", RBShape.values().map { it.label }, { rb.shape.ordinal }) { re { rb.shape = RBShape.values()[it] } }
+                     if (rb.shape == RBShape.CONVEX_HULL || rb.shape == RBShape.MESH) choice(p, "Source", RBMeshSource.values().map { it.label }, { rb.meshSource.ordinal }) { ch { rb.meshSource = RBMeshSource.values()[it] } }
+                     num(p, "Friction", { rb.friction }, { ch { rb.friction = it.coerceIn(0f, 1f) } }, 0.05f, 0f, 1f)
+@@ -4993,6 +5044,7 @@
+                 check(p, "Collision (obstacle for cloth & particles)", { a.collision != null }) { ed.setCollision(a, it); builtKey = ""; post { refresh() } }
+                 if (c != null) {
+                     fun ch(f: () -> Unit) { f(); sc.objects.forEach { it.invalidateEval() } }
++                    num(p,"Cloth Damping",{c.clothDamp28},{v->ch{c.clothDamp28=v;sc.phys.clear()}},.05f,0f,1f)
+                     choice(p, "Shape", listOf("Box (bounds)", "Sphere"), { c.shape.ordinal }) { ch { c.shape = CShape.values()[it] } }
+                     num(p, "Bounce", { c.bounce }, { ch { c.bounce = it.coerceIn(0f, 1f) } }, 0.05f, 0f, 1f)
+                     num(p, "Friction", { c.friction }, { ch { c.friction = it.coerceIn(0f, 1f) } }, 0.05f, 0f, 1f)
+@@ -5003,10 +5055,10 @@
+                 val md = a.modifiers.firstOrNull { it.type == ModType.CLOTH }
+                 if (md == null) { if (a.type == ObjectType.MESH) button(p, "Add Cloth") { ed.addSimModifier(a, ModType.CLOTH); builtKey = ""; refresh() } else label(p, "Cloth needs a mesh object (Convert to Mesh first).") }
+                 else { specUI(p, md, a); md.lastError?.let { label(p, it, 0xFFE06060.toInt()) }
+-                    label(p, "Tip: subdivide a plane, pin a vertex group and play the timeline. Self-collision: Not Working.")
++                    label(p, "Tip: subdivide a plane, pin a vertex group and play the timeline. Self collision uses vertex distances.")
+                     button(p, "Remove Cloth") { ed.removeModifier(a, a.modifiers.indexOf(md)); sc.phys.clear(); builtKey = ""; refresh() } }
+             }
+-            section("Fluid and Smoke", false) { p -> label(p, "Fluid and smoke simulation unavailable. Soft Body is in Modifiers.") }
++            section("Fluid and Smoke", false) { p -> label(p, "Fluid and smoke simulation unavailable. ") }
+         } else label(content, "Select a mesh, curve or text object for rigid body, collision and cloth physics.")
+         if (a != null) buildConstraintAndField(a)
+         section("Scene Physics") { p ->
+diff -urN before28/app/src/test/java/com/bms/studio/core/Physics28Test.kt current/app/src/test/java/com/bms/studio/core/Physics28Test.kt
+--- before28/app/src/test/java/com/bms/studio/core/Physics28Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Physics28Test.kt	2026-12-29 13:48:30.772888039 +0000
+@@ -0,0 +1,43 @@
++package com.bms.studio.core
++import org.junit.Test
++import org.junit.Assert.*
++class Physics28Test{
++    val s=Scene.defaultScene()
++    fun cube():SceneObject{
++        val o=SceneObject(s.newId(),"Test",ObjectType.MESH)
++        o.mesh=Mesh.cube();s.objects.add(o);return o
++    }
++    @Test fun mass(){assertEquals(8000f,Physics28.mass(cube(),s,1000f),.01f)}
++    @Test fun pins(){
++        val p=FloatArray(6)
++        Physics28.separate(p,floatArrayOf(1f,0f),intArrayOf(),.1f)
++        assertEquals(0f,p[2],.00001f);assertEquals(.1f,p[5],.00001f)
++        val q=FloatArray(6)
++        Physics28.separate(q,null,intArrayOf(0,1),.1f)
++        assertTrue(q.all{it==0f})
++    }
++    @Test fun canvas(){
++        val o=cube();val brush=cube()
++        val md=Modifier(ModType.DYNAMIC_PAINT)
++        md.ref=brush.id;o.modifiers.add(md);s.frameEnd=3
++        md.paint28=Physics28.bake(s,o.id,0)
++        val copy=ProjectIO.sceneFromJson(ProjectIO.sceneToJson(s))
++        val d=copy.byId(o.id)!!.modifiers.first()
++        assertEquals(3,d.paint28.size)
++        assertTrue(d.paint28.getValue(3).all{it>.99f})
++        for(mode in 0..3){
++            val m=Mesh.cube();d.p["surface28"]=mode.toFloat()
++            Physics28.apply(m,d,d.paint28.getValue(3))
++            when(mode){
++                0->assertNotNull(m.vcol)
++                2->assertEquals("dp_weight",m.groups.last().name)
++                else->assertTrue(m.verts!=Mesh.cube().verts)
++            }
++        }
++    }
++    @Test fun collision(){
++        val o=cube();o.collision=Collision().apply{clothDamp28=.7f}
++        val copy=ProjectIO.sceneFromJson(ProjectIO.sceneToJson(s))
++        assertEquals(.7f,copy.byId(o.id)!!.collision!!.clothDamp28,.001f)
++    }
++}
+diff -urN before28/docs/Properties-Phase28.md current/docs/Properties-Phase28.md
+--- before28/docs/Properties-Phase28.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase28.md	2026-12-29 13:48:30.774746322 +0000
+@@ -0,0 +1,4 @@
++# BMS 1.87.42 • Physics
++Select a mesh in Properties → Physics. Active rigid bodies support mass from signed closed volume in cubic metres and density. Check winding first. Cloth has compression, shrinking, self distance and collider damping. Soft bodies have speed, substeps, world gravity, edge springs and self distance. Self collision is vertex based and excludes linked pairs.
++
++For Dynamic Paint add a canvas, choose a mesh brush and set a surface. Bake over the scene range and free the bake before editing. Vertex Paint, Displace, Weight and Waves use base meshes with animated transforms. Bakes persist with projects and are limited to two million vertex samples. This mobile implementation does not include image sequences, multiple simultaneous surfaces, deformed brush geometry or Blender solver parity. Tests compare reference settings and volume, not full trajectories.
+diff -urN before28/tools/check_physics28.py current/tools/check_physics28.py
+--- before28/tools/check_physics28.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/check_physics28.py	2026-12-29 13:48:30.774193321 +0000
+@@ -0,0 +1,27 @@
++import bpy,bmesh
++assert bpy.app.version[:2]==(4,3)
++bpy.ops.wm.read_factory_settings(use_empty=True)
++bpy.ops.mesh.primitive_cube_add(size=2)
++o=bpy.context.object
++bm=bmesh.new()
++bm.from_mesh(o.data)
++assert abs(bm.calc_volume()*1000-8000)<.01
++bm.free()
++bpy.ops.rigidbody.object_add()
++o.rigid_body.mass=8000
++assert o.rigid_body.mass==8000
++cloth=o.modifiers.new('Cloth','CLOTH')
++cloth.collision_settings.use_self_collision=True
++cloth.collision_settings.self_distance_min=.015
++assert cloth.collision_settings.use_self_collision
++soft=o.modifiers.new('Soft','SOFT_BODY')
++soft.settings.use_edges=True
++soft.settings.use_self_collision=True
++assert soft.settings.use_self_collision
++o.modifiers.new('Collision','COLLISION')
++o.collision.damping=.7
++assert abs(o.collision.damping-.7)<.0001
++items=bpy.types.DynamicPaintSurface.bl_rna.properties['surface_type'].enum_items
++if len(items):
++    assert {'PAINT','DISPLACE','WEIGHT','WAVE'}<=set(items.keys())
++print('Blender 4.3 physics settings and cube mass verified')
