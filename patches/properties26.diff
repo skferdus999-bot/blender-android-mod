@@ -554,7 +554,7 @@ diff -urN before26/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt curren
              "World" -> worldPanel22()
 diff -urN before26/app/src/test/java/com/bms/studio/core/Phase26Test.kt current/app/src/test/java/com/bms/studio/core/Phase26Test.kt
 --- before26/app/src/test/java/com/bms/studio/core/Phase26Test.kt	1970-01-01 00:00:00.000000000 +0000
-+++ current/app/src/test/java/com/bms/studio/core/Phase26Test.kt	2026-12-29 09:15:08.540259502 +0000
++++ current/app/src/test/java/com/bms/studio/core/Phase26Test.kt	2026-12-29 09:27:21.453918118 +0000
 @@ -0,0 +1,66 @@
 +package com.bms.studio.core
 +import org.junit.Assert.*
@@ -584,7 +584,7 @@ diff -urN before26/app/src/test/java/com/bms/studio/core/Phase26Test.kt current/
 +        val obj=s.objects.first()
 +        obj.settings.pass26=17;obj.material!!.pass19=23
 +        val pt=PathTracer(s);pt.build(32,32)
-+        val input=Img(32,32)
++        val input=Img.solid(32,32,floatArrayOf(.2f,.3f,.4f,1f))
 +        assertSame(input,pt.passes26(input,AtomicBoolean()))
 +        s.layers26.mask=1023
 +        val img=pt.passes26(input,AtomicBoolean())
@@ -633,8 +633,8 @@ diff -urN before26/docs/Properties-Phase26.md current/docs/Properties-Phase26.md
 +Save Last Passes exports uncompressed 32-bit float OpenEXR scanlines for the most recent frame with enabled passes. Combined is linear before display conversion for CPU renders and display-referred for raster. File output skips crop and stamps. Large exports are limited by available memory. No simultaneous render of multiple scene layers, motion vectors, Cryptomatte, deep samples or separate diffuse/glossy transport buffers.
 diff -urN before26/tools/check_pass26.py current/tools/check_pass26.py
 --- before26/tools/check_pass26.py	1970-01-01 00:00:00.000000000 +0000
-+++ current/tools/check_pass26.py	2026-12-29 09:15:08.542016840 +0000
-@@ -0,0 +1,12 @@
++++ current/tools/check_pass26.py	2026-12-29 09:27:21.449038609 +0000
+@@ -0,0 +1,38 @@
 +from pathlib import Path
 +import bpy,OpenEXR
 +assert bpy.app.version[:2]==(4,3)
@@ -645,5 +645,31 @@ diff -urN before26/tools/check_pass26.py current/tools/check_pass26.py
 +    assert data['ViewLayer.'+name].pixels[16,16]==value
 +assert data['ViewLayer.Depth.Z'].pixels[16,16]>0
 +image=bpy.data.images.load(str(path))
-+assert tuple(image.size)==(32,32)
-+print("Blender 4.3 multilayer EXR and index verification: OK")
++assert data['ViewLayer.Depth.Z'].pixels.shape==(32,32)
++print('Pass input',image.type,tuple(image.size),flush=True)
++s=bpy.context.scene
++s.use_nodes=True
++t=s.node_tree
++t.nodes.clear()
++node=t.nodes.new('CompositorNodeImage')
++node.image=image
++s.render.resolution_percentage=100
++s.render.resolution_x=s.render.resolution_y=32
++s.render.engine='CYCLES'
++s.cycles.samples=1
++s.cycles.use_denoising=False
++s.render.image_settings.file_format='OPEN_EXR'
++s.render.image_settings.color_depth='32'
++s.render.image_settings.color_mode='RGB'
++s.render.filepath=str(path.with_name('depth_check.exr'))
++bpy.context.view_layer.update()
++print('Image sockets',[(o.name,o.enabled) for o in node.outputs],flush=True)
++output=t.nodes.new('CompositorNodeComposite')
++depth=node.outputs.get('Depth') or node.outputs.get('Z')
++assert depth and depth.enabled
++t.links.new(depth,output.inputs[0])
++bpy.ops.render.render(write_still=True)
++pixels=OpenEXR.File(s.render.filepath,separate_channels=True).channels()['R'].pixels
++assert pixels.shape==(32,32)
++assert abs(float(pixels[16,16])-float(data['ViewLayer.Depth.Z'].pixels[16,16]))<.001
++print("Blender 4.3 multilayer EXR compositor depth and index verification: OK")
