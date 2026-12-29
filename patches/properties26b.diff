@@ -1,0 +1,861 @@
+diff -urN before26b/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before26b/.github/workflows/viewport.yml	2026-12-29 09:15:08.538851582 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 09:45:20.182693713 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase26-1.87.36
++          name: BMS-Properties-Phase26-1.87.37
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before26b/app/build.gradle.kts current/app/build.gradle.kts
+--- before26b/app/build.gradle.kts	2026-12-29 09:15:08.536923721 +0000
++++ current/app/build.gradle.kts	2026-12-29 09:45:20.180703174 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 193
+-        versionName = "1.87.36-properties-phase26"
++        versionCode = 194
++        versionName = "1.87.37-properties-phase26"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before26b/app/src/main/java/com/bms/studio/core/Compositor.kt current/app/src/main/java/com/bms/studio/core/Compositor.kt
+--- before26b/app/src/main/java/com/bms/studio/core/Compositor.kt	2026-12-29 09:14:28.272963918 +0000
++++ current/app/src/main/java/com/bms/studio/core/Compositor.kt	2026-12-29 09:45:20.159794907 +0000
+@@ -4,6 +4,9 @@
+ 
+ /** RGBA float image (display-referred 0..1 values, row 0 = top). */
+ class Img(val w: Int, val h: Int, val px: FloatArray = FloatArray(w * h * 4)) {
++    var layer26="ViewLayer"
++    var aspect26=1f
++    var manifests26:List<Set<String>> = emptyList()
+     var linear26:Img?=null
+     var passes26:Map<Int,Img> = emptyMap()
+     fun copy() = Img(w, h, px.clone())
+@@ -74,6 +77,32 @@
+                     render.passes26[i+1]?.let{V(it,floatArrayOf(0f,0f,0f,1f))}?:fv(0f)
+                 }
+             }
++            NodeKind.C_CRYPTO26 -> {
++                val a=inp(0);val crypt=inp(1);val id=Crypto26.id(node.str)
++                if(node.str.isEmpty())warn.add("Enter the exact object, material or asset name")
++                fun matte(i:Int)=if(node.str.isEmpty())0f else
++                    (if(crypt.r(i)==id)crypt.g(i) else 0f)+(if(crypt.b(i)==id)crypt.a(i) else 0f)
++                listOf(img{i,o->
++                    val m=matte(i)
++                    o[0]=a.r(i)*m;o[1]=a.g(i)*m;o[2]=a.b(i)*m;o[3]=a.a(i)*m
++                },fimg{matte(it)})
++            }
++            NodeKind.C_VECTOR26 -> {
++                val a=inp(0);val speed=inp(1);val shutter=inp(2)
++                listOf(img{i,o->
++                    o.fill(0f)
++                    val duration=shutter.f(i).coerceIn(0f,2f)
++                    for(j in -4..4){
++                        val t=j*duration/8f
++                        val dx=if(j<0)speed.r(i) else speed.b(i)
++                        val dy=if(j<0)speed.g(i) else speed.a(i)
++                        val x=(i%w-dx*t).roundToInt().coerceIn(0,w-1)
++                        val y=(i/w+dy*t).roundToInt().coerceIn(0,h-1)
++                        val q=y*w+x
++                        o[0]+=a.r(q)/9;o[1]+=a.g(q)/9;o[2]+=a.b(q)/9;o[3]+=a.a(q)/9
++                    }
++                })
++            }
+             NodeKind.C_ID26 -> {
+                 val index=inp(0);val id=inp(1)
+                 listOf(fimg{if(abs(index.f(it)-id.f(it))<.5f)1f else 0f})
+diff -urN before26b/app/src/main/java/com/bms/studio/core/Crypto26.kt current/app/src/main/java/com/bms/studio/core/Crypto26.kt
+--- before26b/app/src/main/java/com/bms/studio/core/Crypto26.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Crypto26.kt	2026-12-29 09:42:41.032911581 +0000
+@@ -0,0 +1,31 @@
++package com.bms.studio.core
++
++/** Cryptomatte uses MurmurHash3 x86_32, seed 0, on UTF-8 ID names. */
++object Crypto26 {
++    fun hash(name:String):Int {
++        val b=name.toByteArray()
++        var h=0
++        var i=0
++        while(i<b.size){
++            val n=minOf(4,b.size-i)
++            var k=0
++            for(j in 0 until n)k=k or ((b[i+j].toInt() and 255) shl (8*j))
++            h=h xor (Integer.rotateLeft(k*0xcc9e2d51.toInt(),15)*0x1b873593)
++            if(n==4)h=Integer.rotateLeft(h,13)*5+0xe6546b64.toInt()
++            i+=n
++        }
++        h=h xor b.size
++        h=(h xor (h ushr 16))*0x85ebca6b.toInt()
++        h=(h xor (h ushr 13))*0xc2b2ae35.toInt()
++        return h xor (h ushr 16)
++    }
++    fun hex(s:String)=Integer.toHexString(hash(s)).padStart(8,'0')
++    fun id(s:String):Float{
++        val h=hash(s)
++        val e=(h ushr 23) and 255
++        return Float.fromBits(if(e==0 || e==255)h xor (1 shl 23) else h)
++    }
++    fun mask(p:FloatArray,i:Int,id:Float):Float=
++        (if(p[i]==id)p[i+1] else 0f)+(if(p[i+2]==id)p[i+3] else 0f)
++    val groups=listOf("CryptoObject","CryptoMaterial","CryptoAsset")
++}
+diff -urN before26b/app/src/main/java/com/bms/studio/core/Layers26.kt current/app/src/main/java/com/bms/studio/core/Layers26.kt
+--- before26b/app/src/main/java/com/bms/studio/core/Layers26.kt	2026-12-29 09:12:52.598633243 +0000
++++ current/app/src/main/java/com/bms/studio/core/Layers26.kt	2026-12-29 09:43:32.962590562 +0000
+@@ -56,6 +56,15 @@
+         }
+     }
+     fun display(i:Int,m:Img):Img{
++        if(i in 10..13){
++            val dst=m.px.clone()
++            for(o in dst.indices step 4){
++                val id=m.px[o].toRawBits()
++                for(k in 0..2)dst[o+k]=if(i==10) .5f+m.px[o+k]/64f else ((id ushr (k*8)) and 255)/255f*m.px[o+1]
++                dst[o+3]=1f
++            }
++            return Img(m.w,m.h,dst)
++        }
+         if(i !in listOf(0,2,3,5,6))return m
+         val dst=m.px.clone()
+         for(o in dst.indices step 4)for(k in 0..2){
+@@ -70,6 +79,6 @@
+         return Img(m.w,m.h,dst)
+     }
+     companion object{
+-        val labels=listOf("Depth","Mist","Normal","Position","UV","Object Index","Material Index","Emission","Environment","Base Color")
++        val labels=listOf("Depth","Mist","Normal","Position","UV","Object Index","Material Index","Emission","Environment","Base Color","Vector","CryptoObject00","CryptoMaterial00","CryptoAsset00","Diffuse Direct","Diffuse Indirect","Diffuse Color","Glossy Direct","Glossy Indirect","Glossy Color")
+     }
+ }
+diff -urN before26b/app/src/main/java/com/bms/studio/core/PassExr26.kt current/app/src/main/java/com/bms/studio/core/PassExr26.kt
+--- before26b/app/src/main/java/com/bms/studio/core/PassExr26.kt	2026-12-29 09:14:28.247260540 +0000
++++ current/app/src/main/java/com/bms/studio/core/PassExr26.kt	2026-12-29 09:44:28.019189621 +0000
+@@ -1,32 +1,96 @@
+ package com.bms.studio.core
+ import java.nio.ByteBuffer
+ import java.nio.ByteOrder
++import org.json.JSONObject
++import java.util.concurrent.atomic.AtomicBoolean
++import com.bms.studio.core.render.PathTracer
+ 
+-/** Single-part, uncompressed FLOAT scanlines. Preserve signed vectors and unbounded Z. */
++/** OpenEXR FLOAT scanlines. Render one layer at a time into the final channel layout. */
+ object PassExr26 {
+-    private data class Channel(val img:Img,val component:Int)
++    private val suffix=arrayOf("RGBA","Z","Z","XYZ","XYZ","UVA","X","X","RGB","RGB","RGB",
++        "XYZW","rgba","rgba","rgba","RGB","RGB","RGB","RGB","RGB","RGB")
++    private val names=arrayOf("Combined","Depth","Mist","Normal","Position","UV","IndexOB","IndexMA","Emit","Env","BaseColor",
++        "Vector","CryptoObject00","CryptoMaterial00","CryptoAsset00","DiffDir","DiffInd","DiffCol","GlossDir","GlossInd","GlossCol")
+     fun write(raw:Img):ByteArray{
+-        val layers=raw.passes26
+-        require(layers.size>1){"Enable passes and render a frame first"}
+-        val channels=sortedMapOf<String,Channel>()
+-        val suffix=arrayOf("RGBA","Z","Z","XYZ","XYZ","UVA","X","X","RGB","RGB","RGB")
+-        val names=arrayOf("Combined","Depth","Mist","Normal","Position","UV","IndexOB","IndexMA","Emit","Env","BaseColor")
+-        for((key,img) in layers){
+-            require(img.w==raw.w && img.h==raw.h)
+-            for((i,c) in suffix[key].withIndex())channels["ViewLayer."+names[key]+"."+c]=Channel(if(key==0)raw.linear26?:img else img,i)
++        require(raw.passes26.size>1){"Enable passes and render a frame first"}
++        return encode(raw.w,raw.h,listOf(raw.layer26 to raw.passes26.keys),raw.aspect26){raw}
++    }
++    fun batch(scene:Scene,cancel:AtomicBoolean,progress:(String)->Unit):ByteArray{
++        val size=scene.renderSize()
++        val w=size[0];val h=size[1]
++        val cfg=scene.layers26
++        val plan=(listOf(cfg.settings().put("name",scene.viewLayer))+cfg.saved).map{j->
++            val mask=j.optInt("mask")
++            j.getString("name") to (0..20).filter{it==0 || mask and (1 shl (it-1))!=0}.toSet()
++        }
++        val peak=w.toLong()*h*(96+16*plan.maxOf{it.second.size})
++        val rt=Runtime.getRuntime()
++        require(peak<rt.maxMemory()-rt.totalMemory()+rt.freeMemory()){"Reduce resolution or disable passes"}
++        return encode(w,h,plan,scene.output6.format.let{it.pixelX/it.pixelY}){i->
++            check(!cancel.get()){"Cancelled"}
++            if(i>0)cfg.switch(scene,i-1)
++            val label="Layer ${i+1}/${plan.size} · "+scene.viewLayer
++            progress(label)
++            val pt=PathTracer(scene)
++            pt.build(w,h)
++            val linear=pt.render(PathTracer.Settings.from(scene),cancel,{n,total->progress("$label · $n/$total")})
++            check(!cancel.get()){"Cancelled"}
++            val img=Img(w,h,linear)
++            if(cfg.mask==0)Img(w,h,linear).also{it.passes26=mapOf(0 to img)} else pt.passes26(img,cancel)
++        }
++    }
++    private fun encode(w:Int,h:Int,plan:List<Pair<String,Set<Int>>>,aspect:Float,render:(Int)->Img):ByteArray{
++        val used=hashSetOf<String>()
++        val layers=plan.map{(name,_)->
++            val base=name.replace(Regex("[.\\u0000-\\u001f]"),"_").take(48).ifBlank{"ViewLayer"}
++            var n=base;var k=1
++            while(!used.add(n))n=base+"_"+(k++)
++            n
+         }
+-        val w=raw.w;val h=raw.h
++        val channels=sortedMapOf<String,Int>()
++        fun channel(i:Int,key:Int,c:Char)=layers[i]+"."+names[key]+"."+c
++        for((i,entry) in plan.withIndex())for(key in entry.second)for(c in suffix[key])channels[channel(i,key,c)]=0
++        for((idx,key) in channels.keys.withIndex())channels[key]=idx
+         val bytes=w*channels.size*4
+-        val total=8192L+h.toLong()*(bytes+16)
++        val length=h.toLong()*(bytes+8)
+         val rt=Runtime.getRuntime()
+-        require(total<=minOf(192L*1024*1024,(rt.maxMemory()-rt.totalMemory()+rt.freeMemory())/2)){"Reduce resolution or pass count for EXR"}
+-        val buf=ByteBuffer.allocate(total.toInt()).order(ByteOrder.LITTLE_ENDIAN)
++        fun free()=rt.maxMemory()-rt.totalMemory()+rt.freeMemory()
++        require(length<=minOf(192L*1024*1024,free()/2)){"Reduce resolution or pass count for EXR"}
++        val body=ByteBuffer.allocate(length.toInt()).order(ByteOrder.LITTLE_ENDIAN)
++        val metadata=linkedMapOf<String,String>()
++        for(i in plan.indices){
++            val raw=render(i)
++            for((key,img) in raw.passes26){
++                val source=if(key==0)raw.linear26?:img else img
++                require(source.w==w && source.h==h)
++                for((j,c) in suffix[key].withIndex()){
++                    val column=channels.getValue(channel(i,key,c))
++                    for(y in 0 until h){
++                        body.position(y*(bytes+8)+8+column*w*4)
++                        var pos=y*w*4+j
++                        repeat(w){body.putFloat(source.px[pos]);pos+=4}
++                    }
++                }
++                if(key in 12..14){
++                    val layer=layers[i]+"."+Crypto26.groups[key-12]
++                    val prefix="cryptomatte/"+Crypto26.hex(layer).take(7)+"/"
++                    metadata[prefix+"name"]=layer
++                    metadata[prefix+"hash"]="MurmurHash3_32"
++                    metadata[prefix+"conversion"]="uint32_to_float32"
++                    val manifest=JSONObject()
++                    for(name in raw.manifests26[key-12])manifest.put(name,Crypto26.hex(name))
++                    metadata[prefix+"manifest"]=manifest.toString()
++                }
++            }
++        }
++        val extra=metadata.values.sumOf{it.toByteArray().size}
++        val buf=ByteBuffer.allocate(8192+extra+metadata.size*128+channels.size*256).order(ByteOrder.LITTLE_ENDIAN)
+         fun word(s:String){buf.put(s.toByteArray());buf.put(0.toByte())}
+-        fun attr(name:String,type:String,body:()->Unit){
++        fun attr(name:String,type:String,block:()->Unit){
+             word(name);word(type)
+-            val i=buf.position();buf.putInt(0);body();buf.putInt(i,buf.position()-i-4)
++            val i=buf.position();buf.putInt(0);block();buf.putInt(i,buf.position()-i-4)
+         }
+-        buf.putInt(20000630).putInt(2)
++        buf.putInt(20000630).putInt(if(channels.keys.any{it.toByteArray().size>31})1026 else 2)
+         attr("channels","chlist"){
+             for(name in channels.keys){word(name);buf.putInt(2).putInt(0).putInt(1).putInt(1)}
+             word("")
+@@ -34,19 +98,20 @@
+         attr("compression","compression"){word("")}
+         for(key in listOf("dataWindow","displayWindow"))attr(key,"box2i"){buf.putInt(0).putInt(0).putInt(w-1).putInt(h-1)}
+         attr("lineOrder","lineOrder"){word("")}
+-        attr("pixelAspectRatio","float"){buf.putFloat(1f)}
++        attr("pixelAspectRatio","float"){buf.putFloat(aspect)}
+         attr("screenWindowCenter","v2f"){buf.putFloat(0f).putFloat(0f)}
+         attr("screenWindowWidth","float"){buf.putFloat(1f)}
++        for((key,value) in metadata)attr(key,"string"){buf.put(value.toByteArray())}
+         word("")
+-        val start=buf.position()+8L*h
+-        for(y in 0 until h)buf.putLong(start+y.toLong()*(8+bytes))
++        val start=buf.position()+8*h
++        require(start+length<free()){"Insufficient memory for EXR"}
++        val result=ByteBuffer.allocate(start+length.toInt()).order(ByteOrder.LITTLE_ENDIAN)
++        result.put(buf.array(),0,buf.position())
+         for(y in 0 until h){
+-            buf.putInt(y).putInt(bytes)
+-            for(ch in channels.values){
+-                var i=y*w*4+ch.component
+-                repeat(w){buf.putFloat(ch.img.px[i]);i+=4}
+-            }
++            val offset=y*(bytes+8)
++            result.putLong(start.toLong()+offset)
++            body.putInt(offset,y);body.putInt(offset+4,bytes)
+         }
+-        return buf.array().copyOf(buf.position())
++        return result.put(body.array()).array()
+     }
+ }
+diff -urN before26b/app/src/main/java/com/bms/studio/core/ShaderNodes.kt current/app/src/main/java/com/bms/studio/core/ShaderNodes.kt
+--- before26b/app/src/main/java/com/bms/studio/core/ShaderNodes.kt	2026-12-29 09:12:52.619227509 +0000
++++ current/app/src/main/java/com/bms/studio/core/ShaderNodes.kt	2026-12-29 09:45:20.158552735 +0000
+@@ -165,7 +165,7 @@
+     G_MESH_BOOLEAN("Mesh Boolean", "Mesh", listOf(gs("Mesh 1"), gs("Mesh 2")), listOf(gs("Mesh")), listOf(OptDef("op", "Operation", listOf("Intersect", "Union", "Difference"))), geo = true),
+ 
+     // ---------------------------------------------------------------- Compositor (Phase 8), evaluated on the CPU by Compositor
+-    C_RENDER("Render Layers", "Input", emptyList(), listOf(outC("Image"), outF("Alpha"),outF("Depth"),outF("Mist"),outC("Normal"),outC("Position"),outC("UV"),outF("Object Index"),outF("Material Index"),outC("Emission"),outC("Environment"),outC("Base Color")), comp = true),
++    C_RENDER("Render Layers", "Input", emptyList(), listOf(outC("Image"), outF("Alpha"),outF("Depth"),outF("Mist"),outC("Normal"),outC("Position"),outC("UV"),outF("Object Index"),outF("Material Index"),outC("Emission"),outC("Environment"),outC("Base Color"),outC("Vector"),outC("CryptoObject00"),outC("CryptoMaterial00"),outC("CryptoAsset00"),outC("Diffuse Direct"),outC("Diffuse Indirect"),outC("Diffuse Color"),outC("Glossy Direct"),outC("Glossy Indirect"),outC("Glossy Color")), comp = true),
+     C_RGB("RGB", "Input", emptyList(), listOf(outC("Color")), props = listOf(col("Color", 0.5f)), comp = true),
+     C_VALUE("Value", "Input", emptyList(), listOf(outF("Value")), props = listOf(fl("Value", 0.5f)), comp = true),
+     C_COMPOSITE("Composite", "Output", listOf(col("Image", 0f), fl("Alpha", 1f, 0f, 1f)), emptyList(), listOf(OptDef("alpha", "Use Alpha", listOf("On", "Off"))), comp = true),
+@@ -185,6 +185,8 @@
+     C_VIGNETTE("Vignette", "Filter", listOf(col("Image", 1f), fl("Amount", 0.5f, 0f, 1f), fl("Radius", 0.75f, 0.05f, 2f), fl("Softness", 0.5f, 0.01f, 2f)), listOf(outC("Image")), comp = true),
+     C_RGB2BW("RGB to BW", "Converter", listOf(col("Image", 0.5f)), listOf(outF("Val")), comp = true),
+     C_SET_ALPHA("Set Alpha", "Converter", listOf(col("Image", 1f), fl("Alpha", 1f, 0f, 1f)), listOf(outC("Image")), comp = true),
++    C_CRYPTO26("Cryptomatte","Matte",listOf(col("Image",1f),col("Crypto",0f)),listOf(outC("Image"),outF("Matte")),comp=true),
++    C_VECTOR26("Vector Blur","Filter",listOf(col("Image",1f),col("Speed",0f),fl("Shutter",.5f,0f,2f)),listOf(outC("Image")),comp=true),
+     C_ID26("ID Mask","Converter",listOf(fl("Index",0f),fl("ID",1f,0f,32767f)),listOf(outF("Alpha")),comp=true),
+     C_NORM26("Normalize","Converter",listOf(fl("Value",0f)),listOf(outF("Value")),comp=true),
+     C_RANGE26("Map Range","Converter",listOf(fl("Value",0f),fl("From Min",0f),fl("From Max",1f),fl("To Min",0f),fl("To Max",1f)),listOf(outF("Value")),comp=true),
+diff -urN before26b/app/src/main/java/com/bms/studio/core/render/Film26.kt current/app/src/main/java/com/bms/studio/core/render/Film26.kt
+--- before26b/app/src/main/java/com/bms/studio/core/render/Film26.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/render/Film26.kt	2026-12-29 09:42:41.036453206 +0000
+@@ -0,0 +1,71 @@
++package com.bms.studio.core.render
++import com.bms.studio.core.*
++import kotlin.math.*
++
++/** One scratch accumulator per worker, never shared between pixels or threads. */
++class Film26 {
++    val sums=FloatArray(18)
++    val diffuse=FloatArray(3)
++    val glossy=FloatArray(3)
++    val first=FloatArray(3)
++    var kind=0
++    var material=false
++    val mattes=Array(3){HashMap<Float,Int>()}
++    fun reset(){
++        sums.fill(0f);mattes.forEach{it.clear()}
++    }
++    fun start(){
++        kind=0;material=false
++        first.fill(0f)
++    }
++    fun record(ids:FloatArray,mat:Float,cl:List<Closure>){
++        if(material)return
++        material=true
++        for(k in 0..2){
++            val id=if(k==1)mat else ids[k]
++            if(id!=0f)mattes[k][id]=(mattes[k][id]?:0)+1
++        }
++        for(c in cl){
++            if(c.type==Bsdf.TRANSPARENT)continue
++            val j=if(diff(c))6 else 15
++            sums[j]+=c.wr;sums[j+1]+=c.wg;sums[j+2]+=c.wb
++        }
++    }
++    fun diff(c:Closure)=c.type==Bsdf.DIFFUSE || c.type==Bsdf.OREN_NAYAR || c.type==Bsdf.SHEEN
++    fun add(r:Float,g:Float,b:Float,bounce:Int,light:Boolean){
++        if(bounce==0 && !light)return
++        if(bounce>0 && kind==0)return
++        val base=if(bounce==0 || (bounce==1 && !light))0 else 3
++        for(k in 0..2){
++            val v=when(k){0->r;1->g;else->b}
++            if(bounce==0){
++                val total=diffuse[k]+glossy[k]
++                if(total>0f){
++                    sums[k]+=v*diffuse[k]/total
++                    sums[9+k]+=v*glossy[k]/total
++                }
++            }else{
++                sums[base+k]+=v*first[k]
++                sums[9+base+k]+=v*(1-first[k])
++            }
++        }
++    }
++    fun flush(images:Map<Int,Img>,offset:Int,count:Int){
++        for(k in 0..2){
++            val p=images[12+k]?.px?:continue
++            val ranked=mattes[k].entries.sortedByDescending{it.value}
++            for(j in 0 until min(2,ranked.size)){
++                p[offset+2*j]=ranked[j].key
++                p[offset+2*j+1]=ranked[j].value.toFloat()/count
++            }
++        }
++        for(j in 0..5){
++            val p=images[15+j]?.px?:continue
++            for(k in 0..2){
++                val den=if(j%3==2)count.toFloat() else sums[(j/3*9)+6+k]
++                p[offset+k]=if(den>1e-8f)sums[j*3+k]/den else 0f
++            }
++            p[offset+3]=1f
++        }
++    }
++}
+diff -urN before26b/app/src/main/java/com/bms/studio/core/render/Motion26.kt current/app/src/main/java/com/bms/studio/core/render/Motion26.kt
+--- before26b/app/src/main/java/com/bms/studio/core/render/Motion26.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/render/Motion26.kt	2026-12-29 09:42:41.034365771 +0000
+@@ -0,0 +1,38 @@
++package com.bms.studio.core.render
++import com.bms.studio.core.*
++import kotlin.math.*
++
++/** Re-evaluate neighbouring animation frames on isolated copies, never move the editor timeline. */
++class Motion26(scene:Scene,private val w:Int,private val h:Int){
++    private class View(s:Scene,val w:Int,val h:Int){
++        val camera=s.renderCamera()
++        val cd=camera?.camera?:CameraData()
++        val view=camera?.let{M4.invert(s.worldMatrix(it))}?:M4.identity()
++        val frame=cd.optics.projection(cd,cd.capture.aspect(w,h)*s.output6.format.pixelX/s.output6.format.pixelY)
++        val models=s.objects.associate{it.id to s.worldMatrix(it)}
++        fun project(id:Long,local:Vec3):Vec3?{
++            val m=models[id]?:return null
++            val p=M4.transformPoint(view,M4.transformPoint(m,local))
++            if(!cd.ortho && p.z>=-1e-6f)return null
++            val scale=if(cd.ortho)1f else -1f/p.z
++            return Vec3((p.x*scale-frame.x)*w/(2*frame.w),(p.y*scale-frame.y)*h/(2*frame.h),0f)
++        }
++    }
++    private val views=run{
++        val data=ProjectIO.sceneToJson(scene)
++        (-1..1).map{offset->
++            if(offset==0)View(scene,w,h) else{
++                val copy=ProjectIO.sceneFromJson(data)
++                copy.frame=scene.frame+offset
++                Anim.evaluate(copy,copy.frame.toFloat())
++                View(copy,w,h)
++            }
++        }
++    }
++    fun store(id:Long,local:Vec3,out:FloatArray,i:Int){
++        val b=views[1].project(id,local)?:return
++        val a=views[0].project(id,local)?:b
++        val c=views[2].project(id,local)?:b
++        out[i]=a.x-b.x;out[i+1]=a.y-b.y;out[i+2]=b.x-c.x;out[i+3]=b.y-c.y
++    }
++}
+diff -urN before26b/app/src/main/java/com/bms/studio/core/render/PathTracer.kt current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt
+--- before26b/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 09:13:25.142343085 +0000
++++ current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 09:44:28.022556170 +0000
+@@ -85,6 +85,12 @@
+             if (m.faces.isEmpty()) continue
+             val W = scene.worldMatrix(o); val NM = M4.transpose(M4.invert(W))
+             val nm3 = floatArrayOf(NM[0], NM[1], NM[2], NM[4], NM[5], NM[6], NM[8], NM[9], NM[10])
++            var root=o
++            val parents=hashSetOf<Long>()
++            while(root.parentId!=0L && parents.add(root.id))root=scene.byId(root.parentId)?:break
++            manifest26[0].add(o.name);manifest26[2].add(root.name)
++            ids26.add(floatArrayOf(Crypto26.id(o.name),0f,Crypto26.id(root.name)))
++            owner26.add(o.id)
+             object26.add(o.settings.pass26)
+             owners24.add(if(m.hasUV())o.id else Long.MIN_VALUE)
+             val inst = instNmat.size; instNmat.add(nm3);visibility.add(SceneControls.rayMask(scene,o))
+@@ -98,7 +104,10 @@
+                 if (f.size < 3) continue
+                 tmp.clear(); m.triangulateFace(f, tmp)
+                 val mat = o.materialFor(m.matOf(fi))
+-                val idx = matIndex.getOrPut(mat) { material26.add(mat); mats.add(CompiledMaterial.of(mat)); mats.size - 1 }
++                val idx = matIndex.getOrPut(mat) {
++                    if(mat!=null)manifest26[1].add(mat.name)
++                    mats26.add(if(mat==null)0f else Crypto26.id(mat.name))
++                    material26.add(mat); mats.add(CompiledMaterial.of(mat)); mats.size - 1 }
+                 val fnLocal = faceNormal(m, f)
+                 val fnW = normalize3(M4.transformDir(NM, fnLocal))
+                 var t = 0
+@@ -223,6 +232,7 @@
+     // ------------------------------------------------------------------ rendering
+     /** Thread-local scratch. */
+     private inner class Worker {
++        var film:Film26?=null
+         val stack = IntArray(128)
+         val hit = Bvh.Hit()
+         val ctx = ShadeCtx(); val res = ShadeResult(); val shadowCtx = ShadeCtx(); val shadowRes = ShadeResult()
+@@ -237,6 +247,9 @@
+     fun render(settings: Settings, cancel: AtomicBoolean = AtomicBoolean(false), progress: ((Int, Int) -> Unit)? = null,
+                preview: ((FloatArray, Int) -> Unit)? = null): FloatArray {
+         val w = width; val h = height
++        buffers26.clear()
++        for(i in 11..19)if(scene.layers26.enabled(i))buffers26[i+1]=Img(w,h)
++        val detailed=buffers26.isNotEmpty()
+         val counts=if(settings.options.adaptive)IntArray(w*h) else null
+         val moments=if(counts!=null)DoubleArray(w*h) else null
+         val accum = DoubleArray(w * h * 4)
+@@ -249,12 +262,13 @@
+         var done = 0
+         try {
+             // progressive passes: 1, 1, 2, 4, ... samples
+-            var pass = 1
++            var pass = if(detailed)settings.samples else 1
+             while (done < settings.samples && !cancel.get()) {
+                 val n = min(pass, settings.samples - done); val s0 = done
+                 val next = AtomicInteger(0)
+                 val jobs = (0 until settings.threads).map { pool.submit {
+                     val wk = Worker()
++                    if(detailed)wk.film=Film26()
+                     while (!cancel.get()) {
+                         val ti = next.getAndIncrement(); if (ti >= tilesX * tilesY) break
+                         val tx0 = (ti % tilesX) * tile; val ty0 = (ti / tilesX) * tile
+@@ -262,7 +276,10 @@
+                             val o = (y * w + x) * 4
+                             val pixel=o/4
+                             if(counts!=null && counts[pixel]<0)continue
++                            wk.film?.reset()
+                             for (s in s0 until s0 + n) {
++                                if(cancel.get())break
++                                wk.film?.start()
+                                 val rng = Rng(((settings.seed.toLong() * 0x9E3779B1L + y) * 0x85EBCA77L + x) * 0xC2B2AE3DL + s)
+                                 val r = samplePixel(wk, x, y, rng, settings)
+                                 if(counts!=null && moments!=null){
+@@ -272,7 +289,12 @@
+                                     counts[pixel]=s+1
+                                 }
+                                 accum[o] += r[0].toDouble(); accum[o + 1] += r[1].toDouble(); accum[o + 2] += r[2].toDouble(); accum[o + 3] += r[3].toDouble()
++                                if(detailed && moments!=null && (s+1)%4==0){
++                                    val mean=(.2126*accum[o]+.7152*accum[o+1]+.0722*accum[o+2]+.25*accum[o+3])/(s+1)
++                                    if(settings.options.converged(s+1,mean,moments[pixel]))break
++                                }
+                             }
++                            wk.film?.flush(buffers26,o,max(1,counts?.get(pixel)?:n))
+                             if(counts!=null && moments!=null){
+                                 val count=counts[pixel]
+                                 val mean=(.2126*accum[o]+.7152*accum[o+1]+.0722*accum[o+2]+.25*accum[o+3])/count
+@@ -297,6 +319,12 @@
+ 
+     private val out4 = ThreadLocal.withInitial { FloatArray(4) }
+ 
++    private val manifest26=List(3){linkedSetOf<String>()}
++    private val ids26=ArrayList<FloatArray>()
++    private val mats26=ArrayList<Float>()
++    private val owner26=ArrayList<Long>()
++    private val buffers26=linkedMapOf<Int,Img>()
++    private var motion26:Motion26?=null
+     private val object26=ArrayList<Int>()
+     private val material26=ArrayList<Material?>()
+     fun passes26(combined:Img,cancel:AtomicBoolean):Img{
+@@ -304,7 +332,10 @@
+         if(cfg.mask==0)return combined
+         val images=linkedMapOf<Int,Img>()
+         images[0]=combined
+-        for(i in Layers26.labels.indices)if(cfg.enabled(i))images[i+1]=Img(width,height)
++        if(cfg.enabled(10))motion26=Motion26(scene,width,height)
++        if(buffers26.isEmpty() && (11..19).any{cfg.enabled(it)})render(Settings.from(scene),cancel)
++        images.putAll(buffers26)
++        for(i in 0..10)if(cfg.enabled(i))images[i+1]=Img(width,height)
+         val worker=Worker()
+         val settings=Settings.from(scene).apply{filterWidth=0f}
+         val rng=Rng(0L)
+@@ -313,7 +344,7 @@
+             for(x in 0 until width)samplePixel(worker,x,y,rng,settings,images)
+         }
+         val output=images[cfg.preview]?.let{if(cfg.preview==0)it else cfg.display(cfg.preview-1,it)}?:combined
+-        return Img(width,height,output.px).also{it.passes26=images}
++        return Img(width,height,output.px).also{it.passes26=images;it.manifests26=manifest26;it.layer26=scene.viewLayer;it.aspect26=scene.output6.format.let{f->f.pixelX/f.pixelY}}
+     }
+     private fun collect26(images:Map<Int,Img>,offset:Int,wk:Worker,ox:Float,oy:Float,oz:Float,
+                           dx:Float,dy:Float,dz:Float,tmin:Float,tmax:Float,px:Float,py:Float){
+@@ -334,6 +365,7 @@
+         val cfg=scene.layers26
+         put(1,hit.t);put(2,((hit.t-cfg.near)/(cfg.far-cfg.near)).coerceIn(0f,1f))
+         put(3,c.nx,c.ny,c.nz);put(4,c.px,c.py,c.pz);put(5,c.u,c.v,1f)
++        images[11]?.let{motion26?.store(owner26[tinst[p]],Vec3(c.obj[0],c.obj[1],c.obj[2]),it.px,offset)}
+         put(6,object26[tinst[p]].toFloat())
+         val mat=material26[tmat[p]]
+         put(7,mat?.pass19?.toFloat()?:0f)
+@@ -488,7 +520,7 @@
+                     if(cameraRay && !st.filmTransparent)alpha=1f
+                     if(medium.emission>0f){
+                         val e=medium.emission/medium.density
+-                        addL(out,tr*e,tg*e,tb*e,bounce,st,!cameraRay)
++                        addL(wk,out,tr*e,tg*e,tb*e,bounce,st,!cameraRay)
+                     }
+                     if(events22>=medium.limit || bounce>=st.maxBounces)break
+                     tr*=medium.albedo[0];tg*=medium.albedo[1];tb*=medium.albedo[2]
+@@ -512,7 +544,7 @@
+                         if(gain<=0f)continue
+                         if(light.shadows && bvh.intersect(px,py,pz,lx,ly,lz,1e-5f,d*.9999f,wk.hit,wk.stack,masks=masks,ray=16))continue
+                         val k=gain*medium.phase(dx*lx+dy*ly+dz*lz)*medium.shadow(px,py,pz,lx,ly,lz,d)
+-                        addL(out,tr*light.strength[0]*k,tg*light.strength[1]*k,tb*light.strength[2]*k,bounce,st,true)
++                        addL(wk,out,tr*light.strength[0]*k,tg*light.strength[1]*k,tb*light.strength[2]*k,bounce,st,true)
+                     }
+                     val ct=medium.cosine(rng.next())
+                     val stheta=sqrt(max(0f,1f-ct*ct));val phi=6.2831853f*rng.next()
+@@ -529,12 +561,12 @@
+             if (!surface && lastSingular && lights.isNotEmpty()) {
+                 val le = wk.ev; le.fill(0f)
+                 hitLights(ox, oy, oz, dx, dy, dz, tHit, le, !hitAny,cameraRay)
+-                if (le[0] + le[1] + le[2] > 0f) addL(out, tr * le[0], tg * le[1], tb * le[2], bounce, st, !cameraRay)
++                if (le[0] + le[1] + le[2] > 0f) addL(wk,out, tr * le[0], tg * le[1], tb * le[2], bounce, st, !cameraRay)
+             }
+             if (!hitAny) {
+                 if (cameraRay && st.filmTransparent) break
+                 val bg = wk.sky; world22.sample(dx,dy,dz,if(cameraRay)1 else rayKind,bg)
+-                addL(out, tr * bg[0], tg * bg[1], tb * bg[2], bounce, st, !cameraRay)
++                addL(wk,out, tr * bg[0], tg * bg[1], tb * bg[2], bounce, st, !cameraRay)
+                 if (cameraRay) alpha = 1f
+                 break
+             }
+@@ -548,8 +580,9 @@
+                 break
+             }
+             if ((!surface || st.bakePass==0) && res.emission[0] + res.emission[1] + res.emission[2] != 0f)
+-                addL(out, tr * res.emission[0], tg * res.emission[1], tb * res.emission[2], bounce, st, !cameraRay)
++                addL(wk,out, tr * res.emission[0], tg * res.emission[1], tb * res.emission[2], bounce, st, !cameraRay)
+             val cl = res.closures
++            if(cameraRay)wk.film?.record(ids26[tinst[hit.prim]],mats26[tmat[hit.prim]],cl)
+             if (cl.isEmpty()) break
+             if (bounce >= st.maxBounces && !surface) break
+             // ---- next event estimation
+@@ -572,14 +605,21 @@
+                 wr = wk.thr[0] / pChosen; wg = wk.thr[1] / pChosen; wb = wk.thr[2] / pChosen
+                 transmitted = wk.lab[0] != 0
+                 lastSingular = true
++                if(bounce==0 && wk.lab[0]!=2)wk.film?.kind=1
+                 if(wk.lab[0]!=2)rayKind=if(transmitted)8 else 4
+                 when (wk.lab[0]) { 2 -> { nTransp++; if (nTransp > st.transparent) break }; 1 -> { nTrans++; if (nTrans > st.transmission) break }; else -> { nGloss++; if (nGloss > st.glossy) break } }
+             } else {
+                 // one-sample MIS over the non-singular closures
+                 val e = wk.ev; e.fill(0f); var pdfSum = 0f
++                if(bounce==0)wk.film?.kind=1
+                 for (c in cl) { if (c.singular) continue
++                    val oldR=e[0];val oldG=e[1];val oldB=e[2]
+                     val p = Bsdf.eval(c, ctx.vx, ctx.vy, ctx.vz, ndx, ndy, ndz, e, wk.tmp)
++                    if(bounce==0)wk.film?.let{if(it.diff(c)){
++                        it.first[0]+=e[0]-oldR;it.first[1]+=e[1]-oldG;it.first[2]+=e[2]-oldB
++                    }}
+                     pdfSum += p * c.sampleWeight() / sum }
++                if(bounce==0)wk.film?.let{for(k in 0..2)it.first[k]=if(e[k]>0f)(it.first[k]/e[k]).coerceIn(0f,1f) else 0f}
+                 if (pdfSum <= 0f) break
+                 wr = e[0] / pdfSum; wg = e[1] / pdfSum; wb = e[2] / pdfSum
+                 transmitted = ndx * ctx.ngx + ndy * ctx.ngy + ndz * ctx.ngz < 0f
+@@ -612,12 +652,13 @@
+         return o
+     }
+ 
+-    private fun addL(out: FloatArray, r: Float, g: Float, b: Float, bounce: Int, st: Settings, indirectPath: Boolean) {
++    private fun addL(wk:Worker,out: FloatArray, r: Float, g: Float, b: Float, bounce: Int, st: Settings, indirectPath: Boolean,light:Boolean=false) {
+         if(st.bakePass==2 && bounce==0)return
+         var rr = r; var gg = g; var bb = b
+         if (rr.isNaN() || gg.isNaN() || bb.isNaN()) return
+         val clamp = if (bounce == 0 && !indirectPath) st.clampDirect else st.clampIndirect
+         if (clamp > 0f) { val m = max(rr, max(gg, bb)); if (m > clamp) { val s = clamp / m; rr *= s; gg *= s; bb *= s } }
++        wk.film?.add(rr,gg,bb,bounce,light)
+         out[0] += rr; out[1] += gg; out[2] += bb
+     }
+ 
+@@ -811,6 +852,7 @@
+             val falloff=if(L.type==LightType.SUN)1f else controls.fade(dist)
+             if(falloff<=0f)continue
+             er*=falloff;eg*=falloff;eb*=falloff
++            if(bounce==0)wk.film?.let{it.diffuse.fill(0f);it.glossy.fill(0f)}
+             for(cc in cl)if(!cc.singular){
+                 val gain=when(cc.type){
+                     Bsdf.DIFFUSE,Bsdf.OREN_NAYAR,Bsdf.SHEEN->controls.diffuse
+@@ -821,6 +863,10 @@
+                 val r=e[0];val g=e[1];val b=e[2]
+                 Bsdf.eval(cc,c.vx,c.vy,c.vz,lx,ly,lz,e,wk.tmp)
+                 if(gain!=1f){e[0]=r+(e[0]-r)*gain;e[1]=g+(e[1]-g)*gain;e[2]=b+(e[2]-b)*gain}
++                if(bounce==0)wk.film?.let{
++                    val dest=if(it.diff(cc))it.diffuse else it.glossy
++                    dest[0]+=e[0]-r;dest[1]+=e[1]-g;dest[2]+=e[2]-b
++                }
+             }
+             if(medium.enabled){val attenuation=medium.shadow(c.px,c.py,c.pz,lx,ly,lz,dist);er*=attenuation;eg*=attenuation;eb*=attenuation}
+             var fr = e[0] * er * tr; var fg = e[1] * eg * tg; var fb = e[2] * eb * tb
+@@ -847,7 +893,7 @@
+             if(blocked)vis.fill(0f)
+             if(controls.shadowStrength!=1f)for(i in 0..2)vis[i]=1f+(vis[i]-1f)*controls.shadowStrength
+             fr *= vis[0]; fg *= vis[1]; fb *= vis[2]
+-            addL(out, fr, fg, fb, bounce, st, bounce > 0)
++            addL(wk,out, fr, fg, fb, bounce, st, bounce > 0,true)
+         }
+     }
+ 
+diff -urN before26b/app/src/main/java/com/bms/studio/ui/NodeEditorView.kt current/app/src/main/java/com/bms/studio/ui/NodeEditorView.kt
+--- before26b/app/src/main/java/com/bms/studio/ui/NodeEditorView.kt	2026-12-28 11:38:14.876109110 +0000
++++ current/app/src/main/java/com/bms/studio/ui/NodeEditorView.kt	2026-12-29 09:45:20.159375595 +0000
+@@ -187,7 +187,7 @@
+         n.kind.opts.forEach { r.add(Row(RK.OPT, 0, it.key)) }
+         if (n.kind == NodeKind.IMAGE) r.add(Row(RK.IMAGE, 0))
+         if (n.kind == NodeKind.G_OBJECT) r.add(Row(RK.OBJECT, 0))
+-        if (n.kind == NodeKind.G_STORE_ATTR || n.kind == NodeKind.G_NAMED_ATTR || n.kind == NodeKind.G_REMOVE_ATTR) r.add(Row(RK.NAME, 0))
++        if (n.kind == NodeKind.C_CRYPTO26 || n.kind == NodeKind.G_STORE_ATTR || n.kind == NodeKind.G_NAMED_ATTR || n.kind == NodeKind.G_REMOVE_ATTR) r.add(Row(RK.NAME, 0))
+         n.kind.props.indices.forEach { r.add(Row(RK.PROP, it)) }
+         n.kind.ins.indices.forEach { r.add(Row(RK.IN, it)) }
+         return r
+@@ -388,7 +388,7 @@
+                     Menus.showAt(this, sx(n.x + 20f).toInt(), sy(rowY(n, rows(n).indexOf(row))).toInt(), (if (objs.isEmpty()) listOf(MI("No other mesh objects", enabled = false) {}) else objs.map { o -> MI(o.name, checked = n.ref == o.id) { edit("Set Object") { tt -> tt.node(n.id)?.ref = o.id } } }) +
+                         listOf(MI.SEP, MI("Clear", enabled = n.ref != 0L) { edit("Clear Object") { tt -> tt.node(n.id)?.ref = 0L } }), title = "Object")
+                 }
+-                RK.NAME -> Dialogs.text(ctx, "Attribute Name", n.str) { str -> edit("Attribute Name") { tt -> tt.node(n.id)?.str = str.trim() } }
++                RK.NAME -> Dialogs.text(ctx, if(n.kind==NodeKind.C_CRYPTO26)"Exact Cryptomatte Name" else "Attribute Name", n.str) { str -> edit("Attribute Name") { tt -> tt.node(n.id)?.str = str.trim() } }
+                 RK.OUT -> {}
+             }
+         }
+diff -urN before26b/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before26b/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 09:14:28.282702756 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 09:45:20.164168046 +0000
+@@ -484,7 +484,7 @@
+             "Tool" to listOf("Tool","Workspace","Pin Scene","Filter Add-ons","Stroke","Stabilizer","Falloff","Hardness","Spacing","Pressure","Proportional Editing","Texture","Alpha","Weight","Blend","Mirror","Snap Base","Axis Lock","Grid Step", "Snap", "Orientation", "Pivot", "Brush", "Radius", "Strength", "Symmetry", "Proportional", "Snap (1 m / 15° / 0.1)", "Orientation", "Pivot", "Extend (multi-select)", "3D Cursor Location", "Reset Cursor to World Origin", "Clear All Annotations", "Clear Measurements", "Proportional Editing (Edit Mode)", "Enabled", "Connected Only", "Radius", "Falloff", "Add Object Defaults", "Size", "Segments"),
+             "Render" to listOf("Desktop Cycles","OIDN","OptiX","Combined Light","Emission","MP4","H.264","Adaptive Sampling","Noise Threshold","Bake","Caustics","Linear Denoising","Real-Time Sampling","Screen Tracing","Fast GI Approximation","Shadow Maps","Clamping","Scene Overrides","Trace Steps","Resolution Divisor","Screen Tracing","Reflections","Refraction","Max Roughness","Thickness Scale","Trace Distance Scale","Edge Fade","Diffuse Bounce","Bounce Strength","Ambient Occlusion","Occlusion Samples","Distance Scale","Occlusion Strength","Shadow Lights","Contact Shadows","Filter Radius","Bias Scale","Direct Light","Indirect Light","Render", "Engine", "Path Tracer", "Samples", "Bounces", "Color Management", "AgX", "Filmic", "Exposure", "Gamma", "Denoise", "Bloom", "Render Engine", "Engine", "Render Image (F12)", "Render Animation (Ctrl F12)", "Path Tracer Sampling", "Denoise", "Samples", "Seed", "Clamp Direct", "Clamp Indirect", "Light Paths (Max Bounces)", "Total", "Diffuse", "Glossy", "Transmission", "Transparent", "Color Management", "View Transform", "Look", "Gamma", "Sampling", "Anti-Aliasing", "Shadows", "Soft Shadows (PCF)", "Film", "Exposure", "Camera", "Scene Camera"),
+             "Output" to listOf("Frame Step","WebP","Compression","Pixel Aspect","Frame Rate Presets","Burn In","Stamp","Output Region","Crop","Keyframe Interval","Output", "Resolution", "Frame Start", "Frame End", "FPS", "Format", "PNG", "Aspect", "Format", "Resolution Presets…", "Resolution", "Swap X / Y", "Resolution X", "Resolution Y", "Frame Rate", "Output", "File Name", "Image", "JPEG Quality", "Animation", "Bitrate", "Frame Range", "Frame Start", "End"),
+-            "View Layer" to listOf("Passes","Depth","Mist","Normal","Position","UV","Object Index","Material Index","Compositor","OpenEXR","Holdout","Indirect Only","View Layer", "Passes", "AOV", "Z", "Normal", "Denoising", "View Layer", "Name", "Pass", "Transparent Film", "Collections"),
++            "View Layer" to listOf("Cryptomatte","Vector","Render All Layers","Glossy","Diffuse","Passes","Depth","Mist","Normal","Position","UV","Object Index","Material Index","Compositor","OpenEXR","Holdout","Indirect Only","View Layer", "Passes", "AOV", "Z", "Normal", "Denoising", "View Layer", "Name", "Pass", "Transparent Film", "Collections"),
+             "Scene" to listOf("Scene","Temperature","Keying Set","Unit Scale","Unit System","Rotation","Mass","Time","Mute","Offset","Copy Settings","Custom Properties", "Units", "Gravity", "Rigid Body World", "Substeps", "Solver Iterations", "Active Camera", "Scene", "Name", "Length", "Gravity", "Camera", "MP4 Audio · Choose AAC / M4A…", "Remove Audio"),
+             "World" to listOf("World", "World Nodes", "Use Nodes", "Ray Visibility", "Panorama", "Volume", "Environment Texture", "Animation", "Custom Properties", "Surface", "Background", "Sky", "Nishita", "Preetham", "Hosek", "HDRI", "Ambient", "Surface", "Strength", "Open HDRI · Radiance .hdr…", "Remove HDRI", "Panorama", "Open Panorama…", "Rotation", "Use Sky Texture", "Sky Type", "Sun Elevation", "Sun Rotation", "Sun Disc", "Sun Size", "Sun Intensity", "Altitude", "Air", "Aerosols", "Ozone", "Turbidity", "Ground Albedo"),
+             "Collection" to listOf("Collection","Instance Offset","Indirect Only","Parent","Custom Properties","Select Hierarchy","Link Selected Here", "Visibility", "Exclude", "Holdout", "Objects", "Collection", "Select Members", "Name", "Visible", "Show in Renders"),
+@@ -2465,7 +2465,28 @@
+                         }
+                     }
+                     if(layers.saved.size<31)button(p,"Duplicate View Layer"){changed26("Duplicate View Layer"){layers.duplicate(sc)}}
+-                    label(p,"Render uses the active layer. Other layers retain their collection flags and passes.")
++                    label(p,"Render Active uses the selected layer. Render All writes all named layers into one EXR using CPU path tracing.")
++                    button(p,"Render All Layers · EXR…"){
++                        if(sc.renderCamera()==null)toast("Add a camera first")
++                        else{
++                            val stop=java.util.concurrent.atomic.AtomicBoolean(false)
++                            val progress=android.app.AlertDialog.Builder(context).setTitle("Render All Layers")
++                                .setMessage("Preparing scene…").setCancelable(false)
++                                .setNegativeButton("Cancel"){_,_->stop.set(true)}.show()
++                            Thread{
++                                val result=runCatching{
++                                    val snapshot=synchronized(ed){ProjectIO.sceneToJson(sc)}
++                                    val copy=ProjectIO.sceneFromJson(snapshot)
++                                    PassExr26.batch(copy,stop){msg->post{if(progress.isShowing)progress.setMessage(msg)}}
++                                }
++                                post{
++                                    progress.dismiss()
++                                    if(!stop.get())result.onSuccess{onFile15?.invoke("AllLayers.exr",it,{})}
++                                        .onFailure{toast(it.message?:"Lower resolution or pass count")}
++                                }
++                            }.start()
++                        }
++                    }
+                     check(p,"Transparent Film",{sc.filmTransparent}){sc.filmTransparent=it}
+                 }
+                 section("Passes"){p->
+@@ -2483,7 +2504,7 @@
+                         num(p,"Object Index",{obj.settings.pass26.toFloat()},{obj.settings.pass26=it.roundToInt()},1f,0f,32767f,isInt=true)
+                         obj.material?.let{m->num(p,"Material Index",{m.pass19.toFloat()},{m.pass19=it.roundToInt()},1f,0f,32767f,isInt=true)}
+                     }
+-                    label(p,"Center-ray passes use CPU geometry. Enable only needed passes to reduce memory. Re-render after changing settings.")
++                    label(p,"Vector uses adjacent frames. Cryptomatte and lighting use CPU samples. Enable only needed passes and re-render.")
+                     button(p,"Render Active Layer"){onRender?.invoke()}
+                     button(p,"Save Last Passes · EXR…"){
+                         val raw=onPassImage26?.invoke()
+@@ -2500,7 +2521,7 @@
+                         sc.useCompositor=v
+                     }
+                     button(p,"Open Compositor"){onComp26?.invoke()}
+-                    label(p,"Connect enabled Render Layers outputs to Composite or Viewer. Unavailable sockets return zero.")
++                    label(p,"Connect Crypto…00 to Cryptomatte and enter the exact name. For Vector Blur connect Image and Vector. Disabled passes return zero.")
+                 }
+                 section("Collections"){p->
+                     for(c in sc.collections){
+diff -urN before26b/app/src/test/java/com/bms/studio/core/Extended26Test.kt current/app/src/test/java/com/bms/studio/core/Extended26Test.kt
+--- before26b/app/src/test/java/com/bms/studio/core/Extended26Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Extended26Test.kt	2026-12-29 09:45:52.497043377 +0000
+@@ -0,0 +1,69 @@
++package com.bms.studio.core
++import com.bms.studio.core.render.*
++import java.util.concurrent.atomic.AtomicBoolean
++import java.io.File
++import org.junit.Assert.*
++import org.junit.Test
++
++class Extended26Test {
++    @Test fun identifiers(){
++        assertEquals("f6a5c420",Crypto26.hex("foo"))
++        assertEquals("00000000",Crypto26.hex(""))
++        val data=floatArrayOf(Crypto26.id("Cube"),.7f,Crypto26.id("Door"),.3f)
++        assertEquals(.3f,Crypto26.mask(data,0,Crypto26.id("Door")),0f)
++        val t=NodeTree();val r=t.add(NodeKind.C_RENDER);val c=t.add(NodeKind.C_CRYPTO26)
++        c.str="Door"
++        assertNull(t.connect(r.id,13,c.id,1))
++        assertNull(t.connect(c.id,1,t.add(NodeKind.C_COMPOSITE).id,0))
++        val img=Img(1,1);img.passes26=mapOf(12 to Img(1,1,data))
++        assertEquals(.3f,Compositor.evaluate(t,img).image.px[0],.00001f)
++    }
++    private fun fixture():Scene{
++        val s=Scene.defaultScene()
++        s.resX=32;s.resY=32;s.resPercent=100;s.ptSamples=4
++        s.layers26.mask=(1 shl 20)-1
++        val cube=s.objects.first()
++        fun pose(x:Float)=floatArrayOf(x,0f,0f,0f,0f,0f,1f,1f,1f)
++        Anim.fromLegacy(cube,mapOf(0 to pose(-.2f),2 to pose(.2f)))
++        s.frame=1;Anim.evaluate(s,1f)
++        return s
++    }
++    @Test fun motionAndLight(){
++        val s=fixture();val pt=PathTracer(s);pt.build(32,32)
++        val stop=AtomicBoolean()
++        val rgb=pt.render(PathTracer.Settings.from(s),stop)
++        val layers=pt.passes26(Img(32,32,rgb),stop).passes26
++        val i=(16*32+16)*4
++        assertEquals(21,layers.size)
++        assertTrue(kotlin.math.abs(layers.getValue(11).px[i])>.01f)
++        assertEquals(Crypto26.id("Cube").toRawBits(),layers.getValue(12).px[i].toRawBits())
++        assertEquals(1f,layers.getValue(12).px[i+1],.001f)
++        for(j in 15..20){
++            val px=layers.getValue(j).px
++            assertTrue(px.all{it.isFinite()})
++            if(j in listOf(15,17,18,20))assertTrue("Channel $j",px.indices.any{it%4!=3 && px[it]>0f})
++        }
++    }
++    @Test fun batch(){
++        val src=fixture()
++        src.layers26.duplicate(src);src.viewLayer="Empty"
++        src.collections.first().excluded=true
++        src.layers26.mask=1
++        val out=PassExr26.batch(ProjectIO.sceneFromJson(ProjectIO.sceneToJson(src)),AtomicBoolean()){}
++        assertEquals("Empty",src.viewLayer)
++        assertTrue(src.collections.first().excluded)
++        val dir=File("build/phase26");dir.mkdirs()
++        File(dir,"multi.exr").writeBytes(out)
++        assertTrue(runCatching{PassExr26.batch(src,AtomicBoolean(true)){} }.isFailure)
++    }
++    @Test fun motionBlur(){
++        val t=NodeTree();val r=t.add(NodeKind.C_RENDER);val b=t.add(NodeKind.C_VECTOR26)
++        t.connect(r.id,0,b.id,0);t.connect(r.id,12,b.id,1)
++        t.connect(b.id,0,t.add(NodeKind.C_COMPOSITE).id,0)
++        val image=Img(5,1);image.px[8]=1f
++        image.passes26=mapOf(11 to Img.solid(5,1,floatArrayOf(8f,0f,8f,0f)))
++        val result=Compositor.evaluate(t,image).image
++        assertTrue(result.px[8] in .01f.. .9f)
++        assertTrue(result.px[4]>0f)
++    }
++}
+diff -urN before26b/docs/Properties-Phase26.md current/docs/Properties-Phase26.md
+--- before26b/docs/Properties-Phase26.md	2026-12-29 09:15:08.543172416 +0000
++++ current/docs/Properties-Phase26.md	2026-12-29 09:45:20.184126172 +0000
+@@ -1,5 +1,5 @@
+-# View Layer Properties • 1.87.36
+-Duplicate and switch up to 32 named layer configurations. Each stores collection flags, image pass, pass selection, preview and mist distances. The active layer renders. Scene geometry, film settings, lights and compositor are shared. Use the CPU path tracer for indirect-only and holdout behavior.
+-Enable the required passes and render. Depth is ray distance in scene units, mist is linear and clamped. Position and normal are world space. UV uses the interpolated mesh coordinates. Object and material indices default to zero. Base Color reads the stored material value. Environment is sampled on misses. Emission is the first visible surface emission. Passes use a separate center ray per pixel with no depth of field or anti-aliasing, even for raster. They can differ at edges, on glass, in volumes and in displaced or stylized materials.
+-Preview remaps depth, vectors and IDs for display. Render Layers sockets carry raw data. Use ID Mask, Normalize or clamped Map Range to process them. Unavailable sockets return zero. The compositor can override the preview.
+-Save Last Passes exports uncompressed 32-bit float OpenEXR scanlines for the most recent frame with enabled passes. Combined is linear before display conversion for CPU renders and display-referred for raster. File output skips crop and stamps. Large exports are limited by available memory. No simultaneous render of multiple scene layers, motion vectors, Cryptomatte, deep samples or separate diffuse/glossy transport buffers.
++# View Layers • 1.87.37
++Duplicate a layer, set its collection flags and enable the passes needed. Render Active uses the selected engine. Render All Layers processes a snapshot one layer at a time on the CPU and exports a single uncompressed FLOAT OpenEXR. Its Combined channels are linear and pre-compositor. Render All uses the current frame, ignores crop/stamps, and does not switch the active scene. The export is limited to 192 MiB of scanlines and available memory. Try a smaller resolution or fewer passes. Single-frame raster exports keep display-space Combined.
++Geometry passes use center rays. Vector stores previous minus current and current minus next positions in pixel units for animated rigid transforms and standard perspective/orthographic cameras. It does not reconstruct deforming topology, simulations, panoramic or stereo motion. The Vector Blur node samples nine points and does not resolve occlusion.
++CryptoObject00, CryptoMaterial00 and CryptoAsset00 use UTF-8 names and the two highest first-hit coverage weights per pixel. Asset uses the top parent. Connect a Crypto pass and Image to Cryptomatte and enter the exact name. EXR manifests include hexadecimal hashes. Deep/translucent layers and more than two IDs per pixel are not retained.
++Diffuse and glossy direct, indirect and color are computed from BMS CPU closure weights and sampled throughput. They use the same samples as Combined on CPU. Raster invokes a CPU pass for these outputs. Sheen is grouped with diffuse and glass with glossy. This approximation can differ from Cycles, especially on mixed surfaces and volumes. The compositor processes active-layer inputs only.
+diff -urN before26b/tools/check_pass26.py current/tools/check_pass26.py
+--- before26b/tools/check_pass26.py	2026-12-29 09:27:21.449038609 +0000
++++ current/tools/check_pass26.py	2026-12-29 09:45:52.497043377 +0000
+@@ -36,3 +36,36 @@
+ assert pixels.shape==(32,32)
+ assert abs(float(pixels[16,16])-float(data['ViewLayer.Depth.Z'].pixels[16,16]))<.001
+ print("Blender 4.3 multilayer EXR compositor depth and index verification: OK")
++
++import json
++multi=path.with_name('multi.exr')
++file26=OpenEXR.File(str(multi),separate_channels=True)
++ch=file26.channels()
++assert ch['Empty.Depth.Z'].pixels[16,16]==0
++assert ch['ViewLayer.Depth.Z'].pixels[16,16]>0
++assert ch['ViewLayer.Vector.X'].pixels[16,16]!=0
++assert ch['ViewLayer.CryptoObject00.g'].pixels[16,16]==1
++assert ch['ViewLayer.DiffDir.R'].pixels.max()>0
++assert ch['ViewLayer.GlossDir.R'].pixels.max()>0
++def manifest(header):
++    key=next(k[:-4] for k,v in header.items() if k.startswith('cryptomatte/') and k.endswith('/name') and v=='ViewLayer.CryptoObject')
++    return key,json.loads(header[key+'manifest'])['Cube']
++ours=manifest(file26.header())
++s.use_nodes=False
++s.render.use_compositing=False
++s.render.image_settings.file_format='OPEN_EXR_MULTILAYER'
++s.render.image_settings.color_depth='32'
++s.render.filepath=str(path.with_name('reference26.exr'))
++layer=s.view_layers[0]
++layer.use_pass_cryptomatte_object=True
++layer.pass_cryptomatte_depth=2
++layer.use_pass_vector=True
++layer.use_pass_diffuse_direct=True
++layer.use_pass_glossy_direct=True
++bpy.ops.render.render(write_still=True)
++ref=OpenEXR.File(s.render.filepath,separate_channels=True)
++assert manifest(ref.header())==ours,(manifest(ref.header()),ours)
++for key in ('ViewLayer.Vector.X','ViewLayer.CryptoObject00.r','ViewLayer.GlossDir.R','ViewLayer.DiffDir.R'):
++    assert key in ref.channels() and key in ch,key
++assert ref.channels()['ViewLayer.CryptoObject00.r'].pixels[16,16]==ch['ViewLayer.CryptoObject00.r'].pixels[16,16]
++print('Blender 4.3 multi-view-layer EXR, Cryptomatte and light pass verification: OK')
