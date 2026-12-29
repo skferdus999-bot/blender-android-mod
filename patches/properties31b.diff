@@ -1,0 +1,944 @@
+diff -urN phase31/.github/workflows/viewport.yml update/.github/workflows/viewport.yml
+--- phase31/.github/workflows/viewport.yml	2026-12-29 17:30:25.186588315 +0000
++++ update/.github/workflows/viewport.yml	2026-12-29 17:59:00.296107804 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase31-1.87.47
++          name: BMS-Properties-Phase31-1.87.48
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN phase31/app/build.gradle.kts update/app/build.gradle.kts
+--- phase31/app/build.gradle.kts	2026-12-29 17:30:25.186161218 +0000
++++ update/app/build.gradle.kts	2026-12-29 17:59:00.295920030 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 204
+-        versionName = "1.87.47-properties-phase31"
++        versionCode = 205
++        versionName = "1.87.48-properties-phase31"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN phase31/app/src/main/java/com/bms/studio/MainActivity.kt update/app/src/main/java/com/bms/studio/MainActivity.kt
+--- phase31/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-29 17:29:57.483906973 +0000
++++ update/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-29 17:57:51.482082927 +0000
+@@ -327,7 +327,7 @@
+         overlay.onViewportTap = { if (!props.pinned && props.visibility == View.VISIBLE && !(ed.workspace=="Rigging" && props.current in listOf("Data","Bone"))) showProps(false) }
+         overlay.onMessage = { toast(it) }
+         work.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+-        work.addOnLayoutChangeListener { _, l, t, r, bt, _, _, _, _ -> applyQuality(r - l, bt - t) }
++        work.addOnLayoutChangeListener { _, l, t, r, bt, _, _, _, _ -> applyQuality(r - l, bt - t);if(quadMode31!=0){layoutViewport();queue31()} }
+ 
+         header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(0xD8303030.toInt()) }
+         buildHeader()
+@@ -1115,9 +1115,42 @@
+                 overlay.leftInset=if(show)T.dp(44f) else 0f;overlay.invalidate()
+             },
+             MI("Tool Settings",checked=tools31){tools31=!tools31;buildHeader()},
+-            MI("Asset Shelf"){brushShelf.show()},
++            MI("Asset Shelf",checked=shelf31!=null){assets31()},
+             MI("Adjust Last Operation","F9",checked=hud31){hud31=!hud31;refreshRedo()},
+-            MI("Viewer Node",checked=viewer31!=null){
++            MI("Viewer Node",sub={
++                val items=mutableListOf(MI("Disable Geometry Viewer",checked=renderer.viewerTree31==null){
++                    renderer.viewerObject31=null;renderer.viewerTree31=null;update()
++                })
++                val obj=s.active
++                if(obj!=null)for(mod in obj.modifiers){
++                    val tree=mod.tree?:continue
++                    for(node in tree.nodes.filter{it.kind==NodeKind.G_VIEWER31}){
++                        items.add(MI(mod.name+" · Viewer "+node.id,checked=renderer.viewerTree31===tree && renderer.viewerId31==node.id){
++                            if(tree.linkTo(node.id,0)==null)toast("Connect Viewer geometry first")
++                            else{
++                                renderer.viewerObject31=obj;renderer.viewerTree31=tree;renderer.viewerId31=node.id
++                                ed.shading=Shading.SOLID;update()
++                            }
++                        })
++                    }
++                }
++                if(items.size==1)items.add(MI("Add Geometry Viewer",enabled=obj?.mesh!=null){
++                    if(obj!=null){
++                        ed.pushUndo("Add Geometry Viewer")
++                        val md=obj.modifiers.lastOrNull{it.type==ModType.GEOMETRY_NODES}?:Modifier(ModType.GEOMETRY_NODES).also{obj.modifiers.add(it)}
++                        val tree=md.tree?:GeoNodes.defaultTree().also{md.tree=it}
++                        val output=tree.groupOutput()
++                        val viewer=tree.add(NodeKind.G_VIEWER31,output?.x?:50f,(output?.y?:0f)+220f)
++                        val link=output?.let{tree.linkTo(it.id,0)}
++                        if(link!=null)tree.connect(link.from,link.fromOut,viewer.id,0)
++                        else tree.connect((tree.nodes.firstOrNull{it.kind==NodeKind.G_INPUT}?:tree.add(NodeKind.G_INPUT)).id,0,viewer.id,0)
++                        renderer.viewerObject31=obj;renderer.viewerTree31=tree;renderer.viewerId31=viewer.id
++                        ed.shading=Shading.SOLID;ed.changed("scene")
++                    }
++                })
++                items
++            }),
++            MI("Compositor Viewer",checked=viewer31!=null){
+                 val old=viewer31
+                 if(old!=null){work.removeView(old);viewer31=null}
+                 else{
+@@ -1131,7 +1164,7 @@
+                     }
+                 }
+             },
+-            MI("Frame Selected (Quad View)"){ed.frameSelected(false);tiles31(4)},
++            MI("Frame Selected (Quad View)"){ed.frameSelected(false);if(quadMode31!=4)tiles31(4) else queue31()},
+             MI("Local View",sub={listOf(
+                 MI("Toggle Local View","Numpad /",checked=ed.localViewIds!=null){toggleLocalView()},
+                 MI("Remove from Local View",enabled=ed.localViewIds!=null){
+@@ -1163,7 +1196,8 @@
+             MI("Viewport Render Animation",enabled=!exporting31){export31(1)},
+             MI("Viewport Render Keyframes",enabled=!exporting31){export31(2)},
+             MI("Area",sub={listOf(
+-                MI("Toggle Quad View","Ctrl Alt Q"){tiles31(4)},
++                MI("Toggle Quad View","Ctrl Alt Q",checked=quadMode31==4){tiles31(4)},
++                MI("Sync View",checked=sync31){sync31=!sync31;queue31()},
+                 MI("Vertical Split"){tiles31(2)},
+                 MI("Horizontal Split"){tiles31(1)},
+                 MI("Toggle Maximize Area","Ctrl Space",checked=fullscreenViewport){toggleFullscreenViewport()},
+@@ -1222,7 +1256,7 @@
+         val layer=FrameLayout(this)
+         val rect=View(this).apply{setBackgroundColor(0x665dafff)}
+         layer.addView(rect,FrameLayout.LayoutParams(1,1))
+-        work.addView(layer,FrameLayout.LayoutParams(-1,-1))
++        work.addView(layer,FrameLayout.LayoutParams(overlay.layoutParams as FrameLayout.LayoutParams))
+         toast("Drag a rectangle · Tap to cancel")
+         var x=0f;var y=0f
+         layer.setOnTouchListener{_,e->
+@@ -1240,7 +1274,7 @@
+                         val c=ed.cam
+                         when(mode){
+                             0->{c.lock31=null;c.pan((1-b[0]-b[2])*c.width*.5f,(1-b[1]-b[3])*c.height*.5f);c.zoom(max(b[2]-b[0],b[3]-b[1]))}
+-                            1->renderer.clip31=b
++                            1->{c.update();renderer.clip31=Clip31(c.vp,b)}
+                             else->{
+                                 val s=ed.scene
+                                 val f=s.output6.format
+@@ -1264,101 +1298,269 @@
+             true
+         }
+     }
++    private var shelf31:View?=null
++    private var category31=0
++    private var query31=""
++    private fun assets31(){
++        shelf31?.let{work.removeView(it);shelf31=null;return}
++        if(ed.paint.mode==PaintKind.SCULPT){brushShelf.show();return}
++        val box=LinearLayout(this)
++        shelf31=box
++        box.orientation=LinearLayout.VERTICAL;box.setBackgroundColor(T.TOPBAR)
++        val bar=LinearLayout(this)
++        val strip=LinearLayout(this)
++        fun row(v:View){
++            val scroll=HorizontalScrollView(this)
++            scroll.addView(v);box.addView(scroll,LinearLayout.LayoutParams(-1,-2))
++        }
++        row(bar);row(strip)
++        fun close(){work.removeView(box);shelf31=null}
++        fun reload(){close();assets31()}
++        fun button(name:String,fn:()->Unit){
++            val b=TextView(this)
++            b.text=name;b.textSize=12f;b.setTextColor(T.TEXT)
++            b.setPadding(T.dp(10),T.dp(8),T.dp(10),T.dp(8));b.setOnClickListener{fn()}
++            bar.addView(b)
++        }
++        button("×"){close()}
++        val prefs=getSharedPreferences("view31assets",0)
++        listOf("All","Materials","Textures","Mesh","★").forEachIndexed{i,n->
++            button(if(i==category31)"[ "+n+" ]" else n){category31=i;reload()}
++        }
++        button(query31.ifBlank{"Search"}){Dialogs.text(this,"Filter assets",query31){query31=it;reload()}}
++        if(query31.isNotEmpty())button("Clear"){query31="";reload()}
++        button("Import Texture"){close();pickImage{category31=2;query31="";assets31()}}
++        fun assign(mat:Material){
++            val o=ed.scene.active?:return toast("Select an object first")
++            if(em.active && em.mesh?.selF.isNullOrEmpty())return toast("Select faces first")
++            if(!o.hasGeometry)return toast("Select geometry first")
++            ed.pushUndo("Apply "+mat.name)
++            synchronized(ed){
++                val index=o.materials.indexOf(mat).takeIf{it>=0}?:o.materials.size.also{o.materials.add(mat)}
++                o.activeMat=index
++                val m=o.mesh
++                if(m!=null){
++                    val slots=m.faceMat?.takeIf{it.size==m.faces.size}?:IntArray(m.faces.size)
++                    if(em.active)m.selF.forEach{slots[it]=index} else slots.fill(index)
++                    m.faceMat=slots;m.touch()
++                }
++                o.invalidateEval()
++            }
++            ed.shading=Shading.MATERIAL
++            ed.changed("scene");toast(mat.name)
++        }
++        fun card(kind:Int,name:String,swatch:Int,image:ImageData?=null,applyAsset:()->Unit){
++            val key=kind.toString()+"_"+name.take(128)
++            val fav=prefs.getBoolean(key,false)
++            if(category31!=0 && category31!=kind && !(category31==4 && fav) || !name.contains(query31,true))return
++            val tile=LinearLayout(this)
++            tile.orientation=LinearLayout.VERTICAL
++            tile.setPadding(4,3,4,5)
++            val thumbnail=ImageView(this)
++            thumbnail.setBackgroundColor(swatch)
++            if(image!=null){
++                val opts=android.graphics.BitmapFactory.Options()
++                opts.inSampleSize=max(1,max(image.width,image.height)/120)
++                val bytes=image.bytes
++                thumbnail.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts))
++            }
++            tile.addView(thumbnail,LinearLayout.LayoutParams(-1,T.dp(48)))
++            val text=TextView(this)
++            text.text=(if(fav)"★ " else "")+name;text.gravity=Gravity.CENTER;text.setTextColor(T.TEXT);text.textSize=11f;text.maxLines=1
++            tile.addView(text)
++            tile.setOnClickListener{runCatching{applyAsset()}.onFailure{toast(it.message?:"Asset unavailable")}}
++            tile.setOnLongClickListener{prefs.edit().putBoolean(key,!fav).apply();reload();true}
++            strip.addView(tile,LinearLayout.LayoutParams(T.dp(105),-2))
++        }
++        val mats=ed.scene.objects.flatMap{it.materials.filterNotNull()}.distinct()
++        for(m in mats){
++            fun channel(i:Int)=(kotlin.math.sqrt(m.baseColor[i].coerceIn(0f,1f))*255).toInt()
++            card(1,m.name,android.graphics.Color.rgb(channel(0),channel(1),channel(2))){assign(m)}
++        }
++        for(im in ImageLib.images.values.toList())card(2,im.name,T.PANEL,im){
++            val mat=ed.scene.active?.material?.copy()?:Material(im.name)
++            mat.name=im.name
++            Properties6.texture(mat,NodeKind.IMAGE,im.id)
++            assign(mat)
++        }
++        for(k in F9Shape.kinds)card(3,k,T.FIELD){if(em.active)em.addPrimitive(k) else ed.addPrimitive(k)}
++        if(strip.childCount==0)button("No matches · Reset"){category31=0;query31="";reload()}
++        work.addView(box,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
++    }
+     private fun travel31(walk:Boolean){
+         val c=ed.cam
++        if(ed.playing)ed.pause()
+         c.exitCamera();c.lock31=null;c.ortho=false;c.update()
+         val panel=FrameLayout(this)
+         work.addView(panel,FrameLayout.LayoutParams(-1,-1))
++        val world=Walk31(if(walk)ed.scene.objects.filter{ed.scene.isVisible(it) && ed.localViewIds?.contains(it.id)!=false}.mapNotNull{o->
++            o.evaluated()?.takeIf{it.faces.isNotEmpty()}?.let{ModifiersP5.treeOf(it,ed.scene.worldMatrix(o))}
++        }else emptyList())
+         var x=0f;var y=0f
++        var speed=2.5f
++        var saved=c.eye
++        val pressed=BooleanArray(6)
++        fun place(eye:Vec3){
++            c.target=eye-c.eyeDir()*c.distance
++            c.update();ed.changed("view")
++        }
+         panel.setOnTouchListener{_,e->
+             if(e.actionMasked==MotionEvent.ACTION_MOVE){
+                 val eye=c.eye
+-                c.orbit(e.x-x,e.y-y);c.update()
+-                c.target=eye-c.eyeDir()*c.distance
+-                c.update();ed.changed("view")
++                c.orbit(e.x-x,e.y-y)
++                c.pitch=c.pitch.coerceIn(-89.9f,89.9f)
++                place(eye)
+             }
+             x=e.x;y=e.y;true
+         }
+         val bar=LinearLayout(this)
+-        panel.addView(bar,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+-        val captions=listOf("←","↑","↓","→","＋","−","Done")
+-        captions.forEachIndexed{i,label->
+-            val btn=Button(this)
+-            btn.text=label
+-            bar.addView(btn,LinearLayout.LayoutParams(T.dp(if(i==6)72 else 42),T.dp(48)))
+-            val tick=object:Runnable{
+-                override fun run(){
+-                    if(!panel.isAttachedToWindow|| !btn.isPressed)return
++        val scroll=HorizontalScrollView(this)
++        scroll.addView(bar)
++        panel.addView(scroll,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
++        fun button(label:String,fn:()->Unit):Button{
++            val b=Button(this)
++            b.text=label;b.textSize=11f;b.setPadding(2,0,2,0);b.setOnClickListener{fn()}
++            bar.addView(b,LinearLayout.LayoutParams(T.dp(if(label.length>1)72 else 42),T.dp(48)))
++            return b
++        }
++        button("Done"){work.removeView(panel)}
++        listOf("←","↑","↓","→","＋","−").forEachIndexed{i,label->
++            button(label){}.setOnTouchListener{v,e->
++                pressed[i]=e.actionMasked==MotionEvent.ACTION_DOWN || e.actionMasked==MotionEvent.ACTION_MOVE
++                v.isPressed=pressed[i]
++                if(pressed[i])v.parent.requestDisallowInterceptTouchEvent(true)
++                true
++            }
++        }
++        if(walk){
++            val gravity=button("Gravity"){}
++            gravity.setOnClickListener{
++                world.gravity=!world.gravity
++                gravity.text=if(world.gravity)"G ✓" else "Gravity"
++                if(world.gravity)saved=c.eye
++            }
++            button("Jump"){world.jump()}
++            button("Teleport"){
++                val p=world.ray(c.eye,c.forward,1000f)
++                if(p!=null){world.velocity=0f;place(c.eye+c.forward*p+Vec3.Z*world.height)}
++                else toast("Aim at a surface")
++            }
++            button("Reset"){world.gravity=false;gravity.text="Gravity";place(saved)}
++        }
++        button("Speed"){Dialogs.number(this,"Speed · units/s",speed,false){speed=it.coerceIn(.1f,20f)}}
++        panel.post(object:Runnable{
++            var time=System.nanoTime()
++            override fun run(){
++                if(panel.parent==null || isDestroyed)return
++                val now=System.nanoTime()
++                val dt=((now-time)*1e-9f).coerceIn(0f,.06f);time=now
++                if(pressed.any{it}||world.gravity){
+                     val forward=if(walk)Vec3(c.forward.x,c.forward.y,0f).normalized() else c.forward
+-                    val axis=if(walk)Vec3.Z else c.up
+                     val right=if(walk)forward.cross(Vec3.Z).normalized() else c.right
+-                    c.target=c.target+listOf(-right,forward,-forward,right,axis,-axis)[i]*max(.002f,c.distance*.012f)
+-                    c.update();ed.changed("view");btn.postDelayed(this,24)
++                    val axis=if(walk)Vec3.Z else c.up
++                    var dir=Vec3.ZERO
++                    val dirs=listOf(-right,forward,-forward,right,axis,-axis)
++                    for(i in dirs.indices)if(pressed[i] && (i<4|| !world.gravity))dir+=dirs[i]
++                    val next=world.advance(c.eye,dir*(speed*dt/max(1f,dir.length())),dt)
++                    if(world.gravity && next.z<saved.z-100f){world.gravity=false;place(saved);toast("No floor · Gravity off")}
++                    else if((next-c.eye).length()>.000001f)place(next)
+                 }
++                panel.postOnAnimation(this)
+             }
+-            if(i==6)btn.setOnClickListener{work.removeView(panel)}
+-            else btn.setOnTouchListener{v,e->
+-                v.isPressed=e.actionMasked==MotionEvent.ACTION_DOWN||e.actionMasked==MotionEvent.ACTION_MOVE
+-                if(e.actionMasked==MotionEvent.ACTION_DOWN)tick.run()
+-                true
+-            }
+-        }
+-        toast(if(walk)"Walk · Drag to look" else "Fly · Drag to look")
++        })
++        toast(if(walk)"Walk · Drag to look · Gravity optional" else "Fly · Drag to look")
++    }
++    private var quadMode31=0
++    private var current31=0
++    private val panes31=arrayListOf<ImageView>()
++    private val views31=arrayListOf<com.bms.studio.viewport.ViewCamera>()
++    private var busy31=false
++    private var sync31=true
++    private fun copy31(src:com.bms.studio.viewport.ViewCamera,dst:com.bms.studio.viewport.ViewCamera){
++        dst.target=src.target;dst.distance=src.distance;dst.yaw=src.yaw;dst.pitch=src.pitch
++        dst.roll31=src.roll31;dst.viewName=src.viewName;dst.ortho=src.ortho
++        dst.sceneCamera=src.sceneCamera;dst.zoom31=src.zoom31;dst.lock31=src.lock31
++        dst.fovY=src.fovY;dst.sceneCamWorld=src.sceneCamWorld
+     }
+     private fun tiles31(mode:Int){
+-        val panel=LinearLayout(this)
+-        panel.orientation=LinearLayout.VERTICAL
+-        panel.setBackgroundColor(0xff141414.toInt())
+-        work.addView(panel,FrameLayout.LayoutParams(-1,-1))
+-        val cols=if(mode==1)1 else 2
+-        val rows=if(mode==2)1 else 2
+-        val c=ed.cam
+-        repeat(rows){row->
+-            val line=LinearLayout(this)
+-            panel.addView(line,LinearLayout.LayoutParams(-1,0,1f))
+-            repeat(cols){col->
+-                val cell=ImageView(this)
+-                line.addView(cell,LinearLayout.LayoutParams(0,-1,1f).apply{setMargins(2,2,2,2)})
+-                val v=com.bms.studio.viewport.ViewCamera()
+-                v.target=c.target;v.distance=c.distance;v.width=c.width;v.height=c.height
+-                val i=row*cols+col
+-                if(i<rows*cols-1)v.setView(listOf("Top","Front","Right")[i])
+-                else {v.yaw=c.yaw;v.pitch=c.pitch;v.ortho=c.ortho;v.roll31=c.roll31}
+-                var busy=false
+-                var pending=false
+-                fun draw(){
+-                    if(busy){pending=true;return}
+-                    busy=true
+-                    glView.queueEvent{
+-                        val image=runCatching{renderer.snapshot31(v,800)}.getOrNull()
+-                        handler.post{
+-                            busy=false
+-                            if(panel.parent!=null){
+-                                if(image!=null)cell.setImageBitmap(image) else{work.removeView(panel);toast("Viewport capture failed")}
+-                                if(pending){pending=false;draw()}
+-                            }
+-                            glView.requestRender()
+-                        }
+-                    }
++        for(v in panes31)work.removeView(v)
++        panes31.clear();views31.clear()
++        quadMode31=if(mode==quadMode31)0 else mode
++        if(quadMode31==0){layoutViewport();ed.changed("view");return}
++        current31=if(mode==4)3 else 1
++        repeat(current31+1){i->
++            val v=com.bms.studio.viewport.ViewCamera()
++            copy31(ed.cam,v)
++            if(i!=current31){v.lock31=null;v.setView(listOf("Top","Front","Right")[i])}
++            views31.add(v)
++            val image=ImageView(this)
++            image.setBackgroundColor(0xff202020.toInt())
++            image.contentDescription=v.viewName
++            image.setOnClickListener{
++                copy31(ed.cam,views31[current31])
++                if(sync31){v.target=ed.cam.target;v.distance=ed.cam.distance}
++                copy31(v,ed.cam)
++                current31=i;ed.cam.update()
++                layoutViewport();ed.changed("view");queue31()
++            }
++            panes31.add(image)
++            work.addView(image,work.indexOfChild(overlay)+1,FrameLayout.LayoutParams(1,1))
++        }
++        layoutViewport();work.postDelayed({queue31()},300)
++        toast("Tap a pane to edit · View → Area to close")
++    }
++    private fun layout31(left:Int,right:Int,bottom:Int){
++        val cols=if(quadMode31==1)1 else 2
++        val rows=if(quadMode31==2)1 else 2
++        val w=max(2,(work.width-left-right)/cols)
++        val h=max(2,(work.height-bottom)/rows)
++        fun place(v:View,i:Int){
++            val lp=v.layoutParams as FrameLayout.LayoutParams
++            lp.width=w-1;lp.height=h-1;lp.leftMargin=left+i%cols*w;lp.topMargin=i/cols*h
++            lp.bottomMargin=0;lp.rightMargin=0;v.requestLayout()
++        }
++        panes31.forEachIndexed{i,image->
++            image.visibility=if(i==current31)View.GONE else View.VISIBLE
++            place(image,i)
++        }
++        place(glView,current31);place(overlay,current31)
++    }
++    private val refreshTiles31=object:Runnable{
++        override fun run(){
++            queued31=false
++            if(quadMode31==0 || isDestroyed)return
++            if(busy31){queue31();return}
++            busy31=true
++            val cells=panes31.toList()
++            val index=current31
++            val cameras=views31.map{source->
++                com.bms.studio.viewport.ViewCamera().also{c->
++                    copy31(source,c)
++                    c.width=max(1,overlay.width);c.height=max(1,overlay.height)
++                    if(sync31){c.target=ed.cam.target;c.distance=ed.cam.distance}
+                 }
+-                draw()
+-                var x=0f;var y=0f;var moved=false
+-                cell.setOnTouchListener{_,e->
+-                    when(e.actionMasked){
+-                        MotionEvent.ACTION_DOWN->{x=e.x;y=e.y;moved=false}
+-                        MotionEvent.ACTION_MOVE->if(moved||kotlin.math.abs(x-e.x)+kotlin.math.abs(y-e.y)>8){
+-                            moved=true;v.orbit(e.x-x,e.y-y);x=e.x;y=e.y;draw()
+-                        }
+-                        MotionEvent.ACTION_UP->if(!moved){
+-                            c.exitCamera();c.yaw=v.yaw;c.pitch=v.pitch;c.roll31=v.roll31;c.ortho=v.ortho;c.viewName=v.viewName
+-                            work.removeView(panel);ed.changed("view")
+-                        }
++            }
++            glView.queueEvent{
++                for(i in cameras.indices)if(i!=index){
++                    val bm=runCatching{renderer.snapshot31(cameras[i],800)}.getOrNull()
++                    handler.post{
++                        val image=cells[i]
++                        if(image.parent!=null && bm!=null){
++                            image.setImageBitmap(bm)
++                        }else bm?.recycle()
+                     }
+-                    true
+                 }
++                glView.requestRender()
++                handler.post{busy31=false}
+             }
+         }
+-        toast("Drag to orbit · Tap a view to maximize")
++    }
++    private var queued31=false
++    private fun queue31(){
++        if(quadMode31!=0 && !queued31){
++            queued31=true
++            handler.postDelayed(refreshTiles31,110)
++        }
+     }
+     private fun export31(kind:Int){
+         if(exporting31)return
+@@ -2452,7 +2654,8 @@
+         (props.layoutParams as FrameLayout.LayoutParams).width = min(propsWidth, (work.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) - T.dp(60))
+         props.requestLayout()
+         val rm = right + (if (pv && props.pinned) min(props.layoutParams.width, (work.width-right-T.dp(64)).coerceAtLeast(0)) else 0)
+-        for (v in listOf(glView, overlay)) { (v.layoutParams as FrameLayout.LayoutParams).apply { rightMargin = rm; leftMargin = dr[0]; bottomMargin = dr[1] }; v.requestLayout() }
++        if(quadMode31!=0)layout31(dr[0],rm,dr[1])
++        else for (v in listOf(glView, overlay)) { (v.layoutParams as FrameLayout.LayoutParams).apply { width=-1;height=-1;topMargin=0;rightMargin = rm; leftMargin = dr[0]; bottomMargin = dr[1] }; v.requestLayout() }
+         (header.layoutParams as FrameLayout.LayoutParams).rightMargin = right
+         (outliner.layoutParams as FrameLayout.LayoutParams).apply { rightMargin = right + (if (pv) props.layoutParams.width + T.dp(4) else T.dp(4)); height = min(T.dp(300), (work.height * 0.55f).toInt().coerceAtLeast(T.dp(160))) }
+         outliner.requestLayout()
+@@ -2547,6 +2750,8 @@
+         }
+     }
+     private fun onEditorChanged(w: String) {
++        queue31()
++        if(::renderer.isInitialized && w!="view")renderer.revision31++
+         if(w=="toolPanel"){buildHeader();buildToolbar();refreshAll();return}
+         if(w=="view" && (ed.navigating || ed.paint.sculpting) && ed.adaptive){
+             overlay.postInvalidateOnAnimation()
+diff -urN phase31/app/src/main/java/com/bms/studio/core/GeoNodes.kt update/app/src/main/java/com/bms/studio/core/GeoNodes.kt
+--- phase31/app/src/main/java/com/bms/studio/core/GeoNodes.kt	2026-12-29 16:58:24.836342409 +0000
++++ update/app/src/main/java/com/bms/studio/core/GeoNodes.kt	2026-12-29 17:56:10.559424538 +0000
+@@ -58,6 +58,18 @@
+ object GeoNodes {
+     const val POINT_LIMIT = 200_000
+ 
++    internal fun viewer31(input:Mesh,t:NodeTree,id:Int):Mesh{
++        val node=t.node(id)?.takeIf{it.kind==NodeKind.G_VIEWER31}?:throw GeoError("Select a Viewer")
++        if(t.linkTo(id,0)==null)throw GeoError("Connect geometry to Viewer")
++        val ev=GeoEval(t,input)
++        val g=ev.geoIn(node,0)
++        val result=g.mesh.copy()
++        if(t.linkTo(id,1)!=null && result.verts.isNotEmpty()){
++            val f=ev.field(node,1,Ctx(g,false))
++            result.vcol=FloatArray(result.verts.size*3){i->f.v(i/3)[i%3].coerceIn(0f,1f)}
++        }
++        return result
++    }
+     fun defaultTree(): NodeTree { val t = NodeTree(); val i = t.add(NodeKind.G_INPUT, -260f, 0f); val o = t.add(NodeKind.G_OUTPUT, 80f, 0f); t.connect(i.id, 0, o.id, 0); return t }
+ 
+     /** Cache key part that covers everything outside the tree the result depends on (frame, referenced objects). */
+diff -urN phase31/app/src/main/java/com/bms/studio/core/ShaderNodes.kt update/app/src/main/java/com/bms/studio/core/ShaderNodes.kt
+--- phase31/app/src/main/java/com/bms/studio/core/ShaderNodes.kt	2026-12-29 16:58:24.836949044 +0000
++++ update/app/src/main/java/com/bms/studio/core/ShaderNodes.kt	2026-12-29 17:56:10.556865791 +0000
+@@ -98,6 +98,7 @@
+ 
+     // ---------------------------------------------------------------- Geometry Nodes (Phase 5), evaluated on the CPU by GeoNodes
+     G_INPUT("Group Input", "Input", emptyList(), listOf(gs("Geometry")), geo = true),
++    G_VIEWER31("Viewer", "Output", listOf(gs("Geometry"),vec("Value")),emptyList(),geo=true),
+     G_OUTPUT("Group Output", "Output", listOf(gs("Geometry")), emptyList(), geo = true),
+     G_POSITION("Position", "Input", emptyList(), listOf(outV("Position")), geo = true),
+     G_NORMAL("Normal", "Input", emptyList(), listOf(outV("Normal")), geo = true),
+diff -urN phase31/app/src/main/java/com/bms/studio/core/ShaderSource.kt update/app/src/main/java/com/bms/studio/core/ShaderSource.kt
+--- phase31/app/src/main/java/com/bms/studio/core/ShaderSource.kt	2026-12-29 16:58:24.837532444 +0000
++++ update/app/src/main/java/com/bms/studio/core/ShaderSource.kt	2026-12-29 17:55:34.444588661 +0000
+@@ -241,7 +241,14 @@
+   return s/9.0; }
+ """
+     private const val FS_MAIN = """
++uniform highp mat4 clipMatrix31;
++uniform highp vec4 limits31;
++uniform bool clipping31;
+ void main(){
++    if(clipping31){
++        highp vec4 q31=clipMatrix31*vec4(vW,1.0);
++        if(q31.w<=0.0 || abs(q31.z)>q31.w || any(lessThan(q31.xy,limits31.xy*q31.w)) || any(greaterThan(q31.xy,limits31.zw*q31.w)))discard;
++    }
+   vec3 N = normalize(vN); vec3 V = normalize(uCam - vW);
+   if(!gl_FrontFacing) N = -N;
+   if(uMode!=0 && dot(uOrthoEye,uOrthoEye)>0.5) V=uOrthoEye;
+diff -urN phase31/app/src/main/java/com/bms/studio/core/Space31.kt update/app/src/main/java/com/bms/studio/core/Space31.kt
+--- phase31/app/src/main/java/com/bms/studio/core/Space31.kt	1970-01-01 00:00:00.000000000 +0000
++++ update/app/src/main/java/com/bms/studio/core/Space31.kt	2026-12-29 17:55:34.392998930 +0000
+@@ -0,0 +1,52 @@
++package com.bms.studio.core
++import kotlin.math.*
++
++internal class Clip31(vp:FloatArray,b:FloatArray){
++    val matrix=vp.clone()
++    val rect=floatArrayOf(2*b[0]-1,1-2*b[3],2*b[2]-1,1-2*b[1])
++    fun contains(p:Vec3):Boolean{
++        val a=matrix
++        fun row(i:Int)=a[i]*p.x+a[i+4]*p.y+a[i+8]*p.z+a[i+12]
++        val w=row(3)
++        return w>0 && abs(row(2))<=w && row(0) in rect[0]*w..rect[2]*w && row(1) in rect[1]*w..rect[3]*w
++    }
++}
++
++internal class Walk31(val trees:List<ModifiersP5.TriTree>){
++    var gravity=false
++    var velocity=0f
++    var grounded=false
++    val height=1.6f
++    fun jump(){if(gravity && grounded){velocity=4.4f;grounded=false}}
++    fun ray(p:Vec3,d:Vec3,limit:Float):Float?=trees.mapNotNull{it.ray(p,d,limit)?.first}.minOrNull()
++    fun advance(eye:Vec3,delta:Vec3,seconds:Float):Vec3{
++        var p=eye
++        val dt=seconds.coerceIn(0f,.06f)
++        val parts=ceil(delta.length()/.1f).toInt().coerceIn(1,128)
++        repeat(parts){
++            var next=p+delta/parts.toFloat()
++            for(z in floatArrayOf(.04f,.42f,.85f,1.23f))for(tree in trees){
++                val q=next-Vec3.Z*z
++                val hit=tree.nearest(q)?:continue
++                if(hit.dist2>=.04f)continue
++                val normal=tree.triNormal(hit.tri)
++                if(abs(normal.z)>.7f)continue
++                val diff=q-hit.co
++                val axis=if(diff.length()<.00001f)normal else diff.normalized()
++                next+=axis*(.2f-diff.length())
++            }
++            p=next
++        }
++        if(!gravity){velocity=0f;grounded=false;return p}
++        velocity=max(-40f,velocity-9.81f*dt)
++        var dz=velocity*dt
++        if(dz>0){
++            val ceiling=ray(p,Vec3.Z,dz+.15f)
++            if(ceiling!=null){dz=max(0f,ceiling-.15f);velocity=0f}
++        }
++        val ground=ray(p,-Vec3.Z,height+max(0f,-dz)+.01f)
++        grounded=ground!=null && velocity<=0
++        if(grounded){velocity=0f;dz=height-ground!!}
++        return p+Vec3.Z*dz
++    }
++}
+diff -urN phase31/app/src/main/java/com/bms/studio/ui/PcInput.kt update/app/src/main/java/com/bms/studio/ui/PcInput.kt
+--- phase31/app/src/main/java/com/bms/studio/ui/PcInput.kt	2026-12-29 16:58:24.835686189 +0000
++++ update/app/src/main/java/com/bms/studio/ui/PcInput.kt	2026-12-29 17:59:00.292153892 +0000
+@@ -125,7 +125,7 @@
+         "Geometry Instances" to "CTRL+SHIFT+1 Mesh to Points|CTRL+SHIFT+2 Distribute Points on Faces|CTRL+SHIFT+3 Points|CTRL+SHIFT+4 Instance on Points|CTRL+SHIFT+5 Scale Elements|CTRL+SHIFT+6 Set Shade Smooth|CTRL+SHIFT+7 Set Material Index|CTRL+SHIFT+8 Mesh Island|CTRL+SHIFT+9 Random Value".split('|').associate{it.substringBefore(' ') to it.substringAfter(' ')},
+         "Geometry Attributes" to "CTRL+SHIFT+ALT+1 Store Named Attribute|CTRL+SHIFT+ALT+2 Named Attribute|CTRL+SHIFT+ALT+3 Remove Named Attribute|CTRL+SHIFT+ALT+4 Capture Attribute|CTRL+SHIFT+ALT+5 Attribute Statistic|CTRL+SHIFT+ALT+6 Accumulate Field|CTRL+SHIFT+ALT+7 Sample Index|CTRL+SHIFT+ALT+8 Sample Nearest|CTRL+SHIFT+ALT+9 Switch|CTRL+SHIFT+ALT+0 Map Range".split('|').associate{it.substringBefore(' ') to it.substringAfter(' ')},
+         "Geometry Math" to "ALT+1 Math|ALT+2 Vector Math|ALT+3 Combine XYZ|ALT+4 Separate XYZ|ALT+5 Compare".split('|').associate{it.substringBefore(' ') to it.substringAfter(' ')},
+-        "Geometry Fields" to "CTRL+1 Boolean Math|CTRL+2 Noise Texture|CTRL+3 Voronoi Texture|CTRL+4 White Noise Texture".split('|').associate{it.substringBefore(' ') to it.substringAfter(' ')},
++        "Geometry Fields" to "CTRL+1 Boolean Math|CTRL+2 Noise Texture|CTRL+3 Voronoi Texture|CTRL+4 White Noise Texture|SHIFT+ALT+H Viewer".split('|').associate{it.substringBefore(' ') to it.substringAfter(' ')},
+     )
+     val geometryKeys=geometryGroups.values.flatMap{it.entries}.associate{it.key to it.value}
+     fun dockCommand(uv:Boolean,key:String)=(if(uv)uvGroups else shaderGroups).values.firstNotNullOfOrNull{it[key]}
+diff -urN phase31/app/src/main/java/com/bms/studio/viewport/EditPick.kt update/app/src/main/java/com/bms/studio/viewport/EditPick.kt
+--- phase31/app/src/main/java/com/bms/studio/viewport/EditPick.kt	2026-12-29 16:58:24.840300690 +0000
++++ update/app/src/main/java/com/bms/studio/viewport/EditPick.kt	2026-12-29 17:55:34.443014734 +0000
+@@ -17,7 +17,7 @@
+ 
+     /** Rebuild projections + depth buffer when mesh, camera or viewport size changed. */
+     fun prepare(m: Mesh, w: FloatArray,needDepth:Boolean=true) {
+-        val k = "$needDepth:${System.identityHashCode(m)}:${m.version}:${cam.width}x${cam.height}:${cam.vp.contentHashCode()}:${w.contentHashCode()}"
++        val k = "${cam.clip31}:$needDepth:${System.identityHashCode(m)}:${m.version}:${cam.width}x${cam.height}:${cam.vp.contentHashCode()}:${w.contentHashCode()}"
+         if (k == key && mesh === m) return
+         key = k; mesh = m; world = w
+         val n = m.verts.size
+@@ -26,6 +26,7 @@
+         for(i in 0 until n){
+             if(m.editMask?.verts?.contains(i)==true)continue
+             val v=m.verts[i]
++            if(cam.clip31?.contains(M4.transformPoint(w,v))==false)continue
+             val z=a[3]*v.x+a[7]*v.y+a[11]*v.z+a[15]
+             if(z<=1e-5f)continue
+             sx[i]=((a[0]*v.x+a[4]*v.y+a[8]*v.z+a[12])/z*.5f+.5f)*cam.width
+@@ -97,7 +98,7 @@
+         val tris = m.triangles(); val tf = m.triangleFaces(); var best = -1; var bt = Float.MAX_VALUE; var k = 0
+         while (k < tris.size) {
+             val t = rayTri(lo, ld, m.verts[tris[k]], m.verts[tris[k + 1]], m.verts[tris[k + 2]])
+-            if (t > 0 && t < bt) { bt = t; best = tf[k / 3] }
++            if (t > 0 && t < bt && cam.clip31?.contains(ro+rd*t)!=false) { bt = t; best = tf[k / 3] }
+             k += 3 }
+         lastFaceDistance=bt
+         if (best >= 0 || !xray) return best
+diff -urN phase31/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt update/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt
+--- phase31/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 17:27:59.755672013 +0000
++++ update/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 17:56:10.560804507 +0000
+@@ -45,14 +45,30 @@
+         void main(){ vW=(uModel*vec4(aPos,1.0)).xyz; gl_Position=uMVP*vec4(aPos,1.0); gl_PointSize=uPS; } """
+     private val LINE_FS = """#version 300 es
+         precision mediump float; in vec3 vW; out vec4 frag; uniform vec4 uColor; uniform vec3 uCam; uniform float uFade;
+-        void main(){ float a = uColor.a; if(uFade>0.0){ a *= 1.0 - smoothstep(uFade*0.4, uFade, length(vW-uCam)); } frag=vec4(uColor.rgb,a);} """
++        uniform highp mat4 clipMatrix31;
++uniform highp vec4 limits31;
++uniform bool clipping31;
++void main(){
++    if(clipping31){
++        highp vec4 q31=clipMatrix31*vec4(vW,1.0);
++        if(q31.w<=0.0 || abs(q31.z)>q31.w || any(lessThan(q31.xy,limits31.xy*q31.w)) || any(greaterThan(q31.xy,limits31.zw*q31.w)))discard;
++    }
++ float a = uColor.a; if(uFade>0.0){ a *= 1.0 - smoothstep(uFade*0.4, uFade, length(vW-uCam)); } frag=vec4(uColor.rgb,a);} """
+     private val OUT_VS = """#version 300 es
+         layout(location=0) in vec3 aPos; layout(location=2) in vec3 aSN; uniform mat4 uMVP; uniform vec2 uVP; uniform float uW;
+-        void main(){ vec4 c=uMVP*vec4(aPos,1.0); vec4 n=uMVP*vec4(aPos+aSN*0.01,1.0);
++        uniform mat4 model31; out vec3 vW; void main(){ vW=(model31*vec4(aPos,1.0)).xyz; vec4 c=uMVP*vec4(aPos,1.0); vec4 n=uMVP*vec4(aPos+aSN*0.01,1.0);
+           vec2 d = n.xy/n.w - c.xy/c.w; float l = length(d*uVP); vec2 dir = l>1e-6 ? (d*uVP)/l : vec2(0.0);
+           c.xy += dir*uW*2.0/uVP*c.w; gl_Position=c; } """
+     private val OUT_FS = """#version 300 es
+-        precision mediump float; out vec4 frag; uniform vec4 uColor; void main(){ frag=uColor; } """
++        precision mediump float; out vec4 frag; uniform vec4 uColor; in vec3 vW; uniform highp mat4 clipMatrix31;
++uniform highp vec4 limits31;
++uniform bool clipping31;
++void main(){
++    if(clipping31){
++        highp vec4 q31=clipMatrix31*vec4(vW,1.0);
++        if(q31.w<=0.0 || abs(q31.z)>q31.w || any(lessThan(q31.xy,limits31.xy*q31.w)) || any(greaterThan(q31.xy,limits31.zw*q31.w)))discard;
++    }
++ frag=uColor; } """
+ 
+     private fun compile(type: Int, src: String): Int {
+         val s = glCreateShader(type); glShaderSource(s, src); glCompileShader(s)
+@@ -608,7 +624,7 @@
+     private fun editLayer(slot:Int,mode:Int,color:FloatArray,mvp:FloatArray,model:FloatArray){
+         if(editCounts[slot]==0)return
+         glBindBuffer(GL_ARRAY_BUFFER,editBuffers[slot])
+-        glUseProgram(lineProg)
++        glUseProgram(lineProg);bindClip31(lineProg)
+         lineBatch(editCounts[slot],mode,color,mvp,model,0f)
+     }
+     private fun drawEditOverlay(o: SceneObject, xray: Boolean, wire: Boolean) {
+@@ -636,7 +652,7 @@
+ 
+     private fun drawLines(data: FloatArray, mode: Int, color: FloatArray, mvp: FloatArray, model: FloatArray = M4.identity(), fade: Float = 0f) {
+         if (data.isEmpty()) return
+-        glUseProgram(lineProg); upload(scratchVbo, data)
++        glUseProgram(lineProg);bindClip31(lineProg); upload(scratchVbo, data)
+         lineBatch(data.size/3,mode,color,mvp,model,fade)
+     }
+     private fun lineBatch(count:Int,mode:Int,color:FloatArray,mvp:FloatArray,model:FloatArray,fade:Float){
+@@ -649,16 +665,39 @@
+ 
+     @Volatile var completedFrames=0L
+     @Volatile var previewLod=false
+-    @Volatile internal var clip31:FloatArray?=null
+-    private fun mask31(w:Int,h:Int){
+-        val b=clip31?:return
+-        val l=(w*b[0]).toInt();val r=(w*b[2]).toInt()
+-        val top=(h*b[1]).toInt();val bottom=(h*b[3]).toInt()
+-        glEnable(GL_SCISSOR_TEST)
+-        glClearColor(.055f,.055f,.055f,1f)
+-        fun strip(x:Int,y:Int,dx:Int,dy:Int){glScissor(x,y,dx,dy);glClear(GL_COLOR_BUFFER_BIT)}
+-        strip(0,0,l,h);strip(r,0,w-r,h);strip(0,0,w,h-bottom);strip(0,h-top,w,top)
+-        glDisable(GL_SCISSOR_TEST)
++    internal var viewerObject31:SceneObject?=null
++    internal var viewerTree31:NodeTree?=null
++    internal var viewerId31=0
++    @Volatile internal var revision31=0L
++    private var shown31:Mesh?=null
++    private var stamp31=""
++    private fun preview31(o:SceneObject):Mesh?{
++        if(o!==viewerObject31)return null
++        val t=viewerTree31?:return null
++        val at=o.modifiers.indexOfFirst{it.tree===t}
++        if(at<0 || t.node(viewerId31)==null)return null
++        val base=o.baseMesh()?:return null
++        val key="${t.version}:${base.version}:${viewerId31}:${revision31}:${ed.scene.frame}:${System.identityHashCode(t)}"
++        if(stamp31!=key){
++            shown31=runCatching{GeoContext.with(o.id){
++                val input=if(at==0)base else ModStack.evaluate(base.copy(),o.modifiers.take(at))
++                GeoNodes.viewer31(input,t,viewerId31)
++            }}.getOrNull()
++            stamp31=key
++        }
++        return shown31
++    }
++    internal var clip31:Clip31?
++        get()=ed.cam.clip31
++        set(value){ed.cam.clip31=value}
++    private var activeClip31:Clip31?=null
++    private fun bindClip31(program:Int){
++        val clip=activeClip31
++        glUniform1i(u(program,"clipping31"),if(clip==null)0 else 1)
++        if(clip!=null){
++            glUniformMatrix4fv(u(program,"clipMatrix31"),1,false,clip.matrix,0)
++            glUniform4fv(u(program,"limits31"),1,clip.rect,0)
++        }
+     }
+     internal fun snapshot31(c:ViewCamera,limit:Int=0):android.graphics.Bitmap {
+         val w=viewW;val h=viewH
+@@ -668,7 +707,7 @@
+             glBindFramebuffer(GL_FRAMEBUFFER,0)
+             glViewport(0,0,w,h)
+             drawScene(c,ed.shading,false,w,h,false,false)
+-            mask31(w,h)
++            
+         }
+         val scale=if(limit>0)max(1,(max(w,h)+limit-1)/limit) else 1
+         val width=w/scale;val height=h/scale
+@@ -682,7 +721,7 @@
+     }
+     override fun onDrawFrame(gl: GL10?) {
+         val t0 = System.nanoTime()
+-        try { synchronized(ed) { targetFbo = 0; drawScene(ed.cam, ed.shading, ed.showOverlays, viewW, viewH, false, false); mask31(viewW,viewH) } }
++        try { synchronized(ed) { targetFbo = 0; drawScene(ed.cam, ed.shading, ed.showOverlays, viewW, viewH, false, false) } }
+         catch (e: ConcurrentModificationException) { retry?.invoke() } catch (e: IndexOutOfBoundsException) { retry?.invoke() }
+         val elapsed=System.nanoTime()-t0
+         lastFrameMs=elapsed/1e6f
+@@ -775,6 +814,7 @@
+     }
+ 
+     private fun drawScene(c: ViewCamera, shading: Shading, overlays: Boolean, w: Int, h: Int, forRender: Boolean, transparent: Boolean) {
++            activeClip31=if(forRender)null else clip31
+             c.sceneCamera?.let { val ratio=ed.scene.output6.format.let{it.pixelX/it.pixelY}
+                 c.pixelRatio25=if(forRender)ratio else 1f
+                 c.renderAspect=if(forRender)0f else ed.scene.resX.toFloat()/max(1,ed.scene.resY)*ratio;c.sceneCamWorld = ed.scene.worldMatrix(it) }
+@@ -804,7 +844,7 @@
+                 val step = when { wpp > 30f -> 10f; wpp > 3f -> 1f; wpp > 0.3f -> 1f; else -> 0.1f }
+                 if (plane != gridPlaneBuilt || step != gridStepBuilt || gridVbo == 0) buildGrid(plane, step)
+                 glDepthMask(false)
+-                glUseProgram(lineProg); glBindBuffer(GL_ARRAY_BUFFER, gridVbo)
++                glUseProgram(lineProg);bindClip31(lineProg); glBindBuffer(GL_ARRAY_BUFFER, gridVbo)
+                 glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, false, 12, 0)
+                 glUniformMatrix4fv(u(lineProg, "uMVP"), 1, false, c.vp, 0); glUniformMatrix4fv(u(lineProg, "uModel"), 1, false, M4.identity(), 0)
+                 glUniform4fv(u(lineProg, "uColor"), 1, floatArrayOf(0.33f, 0.33f, 0.33f, 0.9f), 0)
+@@ -879,7 +919,7 @@
+                 val proxy=if(interactive) o.navigationMesh() else null
+                 if(proxy!=null) reduced=true
+                 val paintMesh=if(forRender) null else ed.paint.weightDisplay(o) ?: ed.paint.maskDisplay(o)
+-                (if(forRender)o.renderMesh() else if(ed.edit.preview(o)!=null || ed.edit.includes(o) && o.mesh?.editMask!=null)ed.edit.cageFor(o) else paintMesh ?: proxy ?: o.evaluated(ed.edit.includes(o) || o===curveObj))?.let { dmesh[o.id]=it }
++                (if(forRender)o.renderMesh() else preview31(o) ?: if(ed.edit.preview(o)!=null || ed.edit.includes(o) && o.mesh?.editMask!=null)ed.edit.cageFor(o) else paintMesh ?: proxy ?: o.evaluated(ed.edit.includes(o) || o===curveObj))?.let { dmesh[o.id]=it }
+             }
+             if(!forRender) previewLod=reduced
+             fun dm(o: SceneObject): Mesh = dmesh[o.id]!!
+@@ -1015,7 +1055,7 @@
+                     }
+                     val mp = if (mode==0 && o.settings.useColor)null else if (mode != 0 || ed.solidColor == 1 || o.text?.studio?.isNotEmpty()==true) matProgram(baseMat) else null
+                     val prog = mp?.prog ?: meshProg
+-                    glUseProgram(prog)
++                    glUseProgram(prog);bindClip31(prog)
+                     glUniformMatrix4fv(u(prog, "uMVP"), 1, false, mvp, 0); glUniformMatrix4fv(u(prog, "uModel"), 1, false, model, 0)
+                     glUniformMatrix4fv(u(prog, "uNMat"), 1, false, normalMatrix, 0)
+                     glUniform3fv(u(prog, "uBMin"), 1, g.bmin.toArray(), 0); glUniform3fv(u(prog, "uBSize"), 1, g.bsize.toArray(), 0); glUniform1i(u(prog, "uHasUV"), if (g.hasUV) 1 else 0)
+@@ -1029,7 +1069,7 @@
+                     val col = if(!forRender && mode==0 && o.settings.useColor)floatArrayOf(o.settings.color[0],o.settings.color[1],o.settings.color[2],alpha) else if (sample==null && mode == 0 && ed.solidColor != 1 && o.text?.studio.isNullOrEmpty()) floatArrayOf(0.8f, 0.8f, 0.8f, alpha) else floatArrayOf(mat?.baseColor?.get(0) ?: 0.8f, mat?.baseColor?.get(1) ?: 0.8f, mat?.baseColor?.get(2) ?: 0.8f, if (mode == 0) alpha else a)
+                     if(mode==0 && ed.solidColor==1 && sample==null && !o.settings.useColor)mat?.viewport19?.copyInto(col)
+                     col[3]*=(m.strokeAlpha15[r[0]]?:1f)
+-                    val solid = when { m.strokeAlpha15.isNotEmpty()->2; sample!=null -> 1; o.text?.studio?.isNotEmpty()==true -> 1; ed.paint.mode == PaintKind.VERTEX || (ed.paint.mode==PaintKind.SCULPT && ed.paint.obj?.id==o.id && o.mesh?.hasVcol()==true) -> 2; ed.paint.showsMask(o) -> 2; ed.solidColor == 2 -> 2; ed.solidColor == 1 && mat?.viewport19!=null -> 0; ed.solidColor == 1 -> 1; else -> 0 }
++                    val solid = when { !forRender && m===shown31 && m.hasVcol()->2; m.strokeAlpha15.isNotEmpty()->2; sample!=null -> 1; o.text?.studio?.isNotEmpty()==true -> 1; ed.paint.mode == PaintKind.VERTEX || (ed.paint.mode==PaintKind.SCULPT && ed.paint.obj?.id==o.id && o.mesh?.hasVcol()==true) -> 2; ed.paint.showsMask(o) -> 2; ed.solidColor == 2 -> 2; ed.solidColor == 1 && mat?.viewport19!=null -> 0; ed.solidColor == 1 -> 1; else -> 0 }
+                     glUniform4fv(u(prog, "uColor"), 1, col, 0); glUniform1i(u(prog, "uMode"), mode); glUniform1i(u(prog, "uSolid"), solid)
+                     glUniform3fv(u(prog, "uCam"), 1, c.eye.toArray(), 0); glUniform3fv(u(prog, "uKey"), 1, key.toArray(), 0); glUniform3fv(u(prog, "uFill"), 1, fill.toArray(), 0)
+                     glUniform1f(u(prog, "uMetal"), mat?.metallic ?: 0f); glUniform1f(u(prog, "uRough"), mat?.roughness ?: 0.5f)
+@@ -1148,7 +1188,7 @@
+                 val g = gpu(om); wireBuffer(om,g); used.add(om)
+                 val model = modelOf(o)
+                 val col = if (o.selected) (if (o.id == s.activeId) floatArrayOf(1f, 0.67f, 0.25f, 1f) else floatArrayOf(0.95f, 0.45f, 0.1f, 1f)) else floatArrayOf(0f, 0f, 0f, 0.85f)
+-                glUseProgram(lineProg); glBindBuffer(GL_ARRAY_BUFFER, g.edgeVbo); glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, false, 12, 0)
++                glUseProgram(lineProg);bindClip31(lineProg); glBindBuffer(GL_ARRAY_BUFFER, g.edgeVbo); glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, false, 12, 0)
+                 glUniformMatrix4fv(u(lineProg, "uMVP"), 1, false, M4.mul(c.vp, model), 0); glUniformMatrix4fv(u(lineProg, "uModel"), 1, false, model, 0)
+                 glUniform4fv(u(lineProg, "uColor"), 1, col, 0); glUniform1f(u(lineProg, "uFade"), 0f)
+                 glDrawArrays(GL_LINES, 0, g.edgeCount)
+@@ -1157,7 +1197,7 @@
+             if (!wire && !xray && overlays) for (o in meshes.filter { it.selected && !ed.edit.includes(it) && dm(it).faces.isNotEmpty() }) {
+                 val g = gpu(dm(o)); val model = modelOf(o)
+                 glEnable(GL_STENCIL_TEST); glStencilFunc(GL_NOTEQUAL, 1, 0xff); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP)
+-                glUseProgram(outProg); glBindBuffer(GL_ARRAY_BUFFER, g.triVbo)
++                glUseProgram(outProg);bindClip31(outProg);glUniformMatrix4fv(u(outProg,"model31"),1,false,model,0); glBindBuffer(GL_ARRAY_BUFFER, g.triVbo)
+                 glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, false, 56, 0)
+                 glEnableVertexAttribArray(2); glVertexAttribPointer(2, 3, GL_FLOAT, false, 56, 24)
+                 glUniformMatrix4fv(u(outProg, "uMVP"), 1, false, M4.mul(c.vp, model), 0)
+diff -urN phase31/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt update/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt
+--- phase31/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt	2026-12-29 17:27:59.753062665 +0000
++++ update/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt	2026-12-29 17:55:34.442827364 +0000
+@@ -6,6 +6,7 @@
+ 
+ /** Viewport navigation camera (Z-up, Blender conventions). */
+ class ViewCamera {
++    @Volatile internal var clip31:Clip31?=null
+     var roll31=0f
+     var zoom31=1f
+     var lock31:(()->Vec3?)?=null
+@@ -73,6 +74,7 @@
+ 
+     /** World -> screen pixels. z = NDC depth; returns null when behind camera. */
+     fun project(p: Vec3): FloatArray? {
++        if(clip31?.contains(p)==false)return null
+         val v = floatArrayOf(p.x, p.y, p.z, 1f); val o = FloatArray(4)
+         Matrix.multiplyMV(o, 0, vp, 0, v, 0)
+         if (o[3] <= 1e-5f) return null
+diff -urN phase31/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt update/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt
+--- phase31/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt	2026-12-29 16:58:24.840330074 +0000
++++ update/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt	2026-12-29 17:55:34.444410103 +0000
+@@ -938,7 +938,7 @@
+             var k = 0
+             while (k < tris.size) {
+                 val t = rayTri(lo, ld, m.verts[tris[k]], m.verts[tris[k + 1]], m.verts[tris[k + 2]])
+-                if (t > 0) { val wpt = M4.transformPoint(w, lo + ld * t); val wt = (wpt - ro).dot(rd); if (wt < bestT) { bestT = wt; best = o; hitP = wpt } }
++                if (t > 0) { val wpt = M4.transformPoint(w, lo + ld * t); val wt = (wpt - ro).dot(rd); if (wt < bestT && cam.clip31?.contains(wpt)!=false) { bestT = wt; best = o; hitP = wpt } }
+                 k += 3
+             }
+         }
+diff -urN phase31/app/src/test/java/com/bms/studio/core/KeyboardTest.kt update/app/src/test/java/com/bms/studio/core/KeyboardTest.kt
+--- phase31/app/src/test/java/com/bms/studio/core/KeyboardTest.kt	2026-12-29 16:58:24.845501413 +0000
++++ update/app/src/test/java/com/bms/studio/core/KeyboardTest.kt	2026-12-29 17:59:00.294031888 +0000
+@@ -78,7 +78,7 @@
+     }
+     @Test fun geometryBindings(){
+         val keys=StudioKeys.geometryKeys
+-        assertEquals(70,keys.size)
++        assertEquals(71,keys.size)
+         assertEquals(StudioKeys.geometryGroups.values.sumOf{it.size},keys.size)
+         assertTrue(StudioKeys.commands.keys.containsAll(keys.keys))
+         assertEquals("Cube",keys["SHIFT+1"])
+@@ -97,7 +97,7 @@
+             val node=tree.add(kind)
+             assertEquals(kind,tree.node(node.id)?.kind)
+         }
+-        assertEquals(58,tree.nodes.size)
++        assertEquals(59,tree.nodes.size)
+         assertNotNull(tree.groupOutput())
+     }
+     @Test fun dockScope(){
+diff -urN phase31/app/src/test/java/com/bms/studio/core/Space31Test.kt update/app/src/test/java/com/bms/studio/core/Space31Test.kt
+--- phase31/app/src/test/java/com/bms/studio/core/Space31Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ update/app/src/test/java/com/bms/studio/core/Space31Test.kt	2026-12-29 17:59:00.298102983 +0000
+@@ -0,0 +1,47 @@
++package com.bms.studio.core
++import org.junit.Test
++import org.junit.Assert.*
++
++class Space31Test {
++    @Test fun worldClip(){
++        val matrix=M4.identity()
++        val clip=Clip31(matrix,floatArrayOf(.25f,.25f,.75f,.75f))
++        matrix[12]=4f
++        assertTrue(clip.contains(Vec3.ZERO))
++        assertFalse(clip.contains(Vec3.X))
++        assertFalse(clip.contains(Vec3.Y))
++        assertFalse(clip.contains(Vec3.Z*2f))
++    }
++    @Test fun gravityAndJump(){
++        val walk=Walk31(listOf(ModifiersP5.treeOf(Mesh.plane(20f),M4.identity())))
++        walk.gravity=true
++        var p=Vec3(.1f,.2f,3f)
++        repeat(100){p=walk.advance(p,Vec3.ZERO,.016f)}
++        assertTrue(walk.grounded)
++        assertEquals(1.6f,p.z,.001f)
++        walk.jump()
++        assertTrue(walk.advance(p,Vec3.ZERO,.016f).z>p.z)
++    }
++    @Test fun wall(){
++        val walk=Walk31(listOf(ModifiersP5.treeOf(Mesh.cube(),M4.identity())))
++        val p=walk.advance(Vec3(2f,.12f,.4f),-Vec3.X*2f,.016f)
++        assertTrue(p.x>=1.19f)
++    }
++    @Test fun separateViewer(){
++        val t=GeoNodes.defaultTree()
++        val v=t.add(NodeKind.G_VIEWER31)
++        val cube=t.add(NodeKind.G_CUBE)
++        assertNull(t.connect(cube.id,0,v.id,0))
++        val input=Mesh.plane()
++        assertEquals(6,GeoNodes.viewer31(input,t,v.id).faces.size)
++        assertEquals(1,GeoNodes.evaluate(input,t).faces.size)
++        t.disconnect(v.id,0)
++        assertTrue(runCatching{GeoNodes.viewer31(input,t,v.id)}.isFailure)
++    }
++    @Test fun assetTexture(){
++        val m=Material("Test")
++        Properties6.texture(m,NodeKind.IMAGE,77L)
++        assertTrue(m.useNodes)
++        assertTrue(m.tree!!.nodes.any{it.kind==NodeKind.IMAGE && it.image==77L})
++    }
++}
+diff -urN phase31/docs/Properties-Phase31.md update/docs/Properties-Phase31.md
+--- phase31/docs/Properties-Phase31.md	2026-12-29 17:30:25.191445710 +0000
++++ update/docs/Properties-Phase31.md	2026-12-29 17:59:00.300715102 +0000
+@@ -1,4 +1,7 @@
+-# Phase 31 · View · 1.87.47
+-View → Navigation includes orbit, pan, roll, zoom, dolly and touch navigation. Drag to look, hold a direction, tap Done. View → Align View uses object axes or the edit selection basis. Camera framing uses a bounding sphere. Unlock before panning.
+-View Regions accepts drag rectangles. Clipping masks the screen, without a world clipping volume or selection filtering. Render Region updates output settings. The viewport PNG exporter uses the displayed GL resolution and normalized crop. Animation uses scene step. Keyframes saves the start and selected object keys. Captures omit Android overlays. Files go to Pictures/BlenderMobileStudio on Android 10+.
+-Area previews share a scene. Drag to orbit a tile and tap to maximize. Tiles refresh on interaction. Independent editor windows, continuous quad editing, gravity and collision, and Blender geometry viewer overlays are unavailable. Viewer Node shows the latest compositor viewer bitmap. Asset Shelf opens the brush shelf.
++# BMS 1.87.48 · View
++- Toggle Quad View in Area. Tap another pane to move the editor there. Other panes refresh from GL captures and share the scene. Sync View links target and distance. Toggle again to exit.
++- Drag a Clipping Region. The view projection is frozen for mesh, outline and line shaders and common pick paths. Toggle again to clear. The final scene render ignores this viewport clip.
++- Walk uses static mesh BVHs built on entry. Enable Gravity near a floor. Jump, Teleport, Reset and Speed are available. This is an approximate walker, not a full character physics engine.
++- Under Viewer Node, add a geometry viewer to the active mesh or choose a connected Viewer. Geometry Nodes supports Geometry and optional point Value inputs. Solid preview uses vertex colors. Group Output remains independent. The compositor viewer is separate.
++- Asset Shelf shows project materials, images and mesh primitives. Hold to star, tap to apply. Select faces before assigning in Edit Mode. Sculpt opens the brush library. External Blender asset catalogs and nested viewer paths are unsupported.
++- Device touch, performance and graphics need Android verification. The secondary panes are cached images, not independent editor instances.
+diff -urN phase31/tools/check_view31.py update/tools/check_view31.py
+--- phase31/tools/check_view31.py	2026-12-29 17:30:25.189989155 +0000
++++ update/tools/check_view31.py	2026-12-29 17:59:00.298102983 +0000
+@@ -5,3 +5,11 @@
+ assert 'render_keyed_only' in bpy.ops.render.opengl.get_rna_type().properties.keys()
+ assert bpy.ops.screen.region_quadview.get_rna_type().identifier
+ print('Blender 4.3 View operator inventory verified')
++tree=bpy.data.node_groups.new("View31","GeometryNodeTree")
++viewer=tree.nodes.new("GeometryNodeViewer")
++assert viewer.inputs.get("Geometry") is not None
++assert 'show_region_asset_shelf' in bpy.types.SpaceView3D.bl_rna.properties.keys()
++assert 'show_viewer' in bpy.types.SpaceView3D.bl_rna.properties.keys()
++assert 'use_clip_planes' in bpy.types.RegionView3D.bl_rna.properties.keys()
++assert 'use_gravity' in bpy.context.preferences.inputs.walk_navigation.bl_rna.properties.keys()
++print("Blender Viewer, shelf, clipping and gravity API verified")
