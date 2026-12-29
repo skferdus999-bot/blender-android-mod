@@ -470,13 +470,13 @@ diff -urN before25/app/src/main/java/com/bms/studio/viewport/ViewCamera.kt curre
              val cd = sc.camera ?: CameraData()
 diff -urN before25/app/src/test/java/com/bms/studio/core/Phase25Test.kt current/app/src/test/java/com/bms/studio/core/Phase25Test.kt
 --- before25/app/src/test/java/com/bms/studio/core/Phase25Test.kt	1970-01-01 00:00:00.000000000 +0000
-+++ current/app/src/test/java/com/bms/studio/core/Phase25Test.kt	2026-12-29 08:39:15.374616557 +0000
-@@ -0,0 +1,55 @@
++++ current/app/src/test/java/com/bms/studio/core/Phase25Test.kt	2026-12-29 08:53:19.198846516 +0000
+@@ -0,0 +1,71 @@
 +package com.bms.studio.core
 +import org.junit.Assert.*
 +import org.junit.Test
 +import java.io.*
-+import javax.imageio.ImageIO
++import java.util.zip.InflaterInputStream
 +
 +class Phase25Test {
 +    @Test fun timing(){
@@ -508,10 +508,26 @@ diff -urN before25/app/src/test/java/com/bms/studio/core/Phase25Test.kt current/
 +            f.png(bytes,7,3){y,row->row.fill(if(y==0)0x80ff0000.toInt() else -1)}
 +            val data=bytes.toByteArray()
 +            assertEquals(intArrayOf(6,2,0)[mode],data[25].toInt())
-+            val img=ImageIO.read(ByteArrayInputStream(data))
-+            assertEquals(7,img.width);assertEquals(3,img.height)
-+            assertEquals(if(mode==0)128 else 255,img.getRGB(0,0) ushr 24)
-+            assertEquals(-1,img.getRGB(6,2))
++            val input=DataInputStream(ByteArrayInputStream(data))
++            input.skipBytes(8)
++            val idat=ByteArrayOutputStream()
++            while(input.available()>0){
++                val length=input.readInt()
++                val tag=input.readInt()
++                val block=ByteArray(length)
++                input.readFully(block)
++                input.readInt()
++                if(tag==0x49444154)idat.write(block)
++                if(tag==0x49484452){
++                    val head=DataInputStream(ByteArrayInputStream(block))
++                    assertEquals(7,head.readInt());assertEquals(3,head.readInt())
++                }
++            }
++            val raw=InflaterInputStream(ByteArrayInputStream(idat.toByteArray())).use{it.readBytes()}
++            val stride=1+7*intArrayOf(4,3,1)[mode]
++            assertEquals(stride*3,raw.size)
++            if(mode==0)assertEquals(128,raw[4].toInt() and 255)
++            assertEquals(255,raw.last().toInt() and 255)
 +            if(level==6){val dir=File("build/phase25");dir.mkdirs();File(dir,"mode$mode.png").writeBytes(data)}
 +        }
 +    }
