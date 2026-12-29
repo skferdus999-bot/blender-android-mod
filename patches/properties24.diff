@@ -1,0 +1,441 @@
+diff -urN before24/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before24/.github/workflows/viewport.yml	2026-12-29 05:41:47.159936203 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 07:27:04.454483198 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase23-1.87.31
++          name: BMS-Properties-Phase24-1.87.32
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before24/app/build.gradle.kts current/app/build.gradle.kts
+--- before24/app/build.gradle.kts	2026-12-29 05:41:47.157233425 +0000
++++ current/app/build.gradle.kts	2026-12-29 07:27:04.452785403 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 188
+-        versionName = "1.87.31-properties-phase23"
++        versionCode = 189
++        versionName = "1.87.32-properties-phase24"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before24/app/src/main/java/com/bms/studio/core/Path24.kt current/app/src/main/java/com/bms/studio/core/Path24.kt
+--- before24/app/src/main/java/com/bms/studio/core/Path24.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Path24.kt	2026-12-29 07:26:44.062167043 +0000
+@@ -0,0 +1,80 @@
++package com.bms.studio.core
++import kotlin.math.*
++import org.json.JSONObject
++
++class Path24 {
++    var adaptive=false
++    var threshold=0.01f
++    var minimum=16
++    var animated=false
++    var width=1.5f
++    var roulette=3
++    var reflect=true
++    var refract=true
++    var strength=0.0f
++    var passes=2
++    var sigma=0.2f
++    var margin=4
++    var rays=16
++    var rangeAO=1.0f
++    fun json()=JSONObject()
++        .put("adaptive",adaptive)
++        .put("threshold",threshold.toDouble())
++        .put("minimum",minimum)
++        .put("animated",animated)
++        .put("width",width.toDouble())
++        .put("roulette",roulette)
++        .put("reflect",reflect)
++        .put("refract",refract)
++        .put("strength",strength.toDouble())
++        .put("passes",passes)
++        .put("sigma",sigma.toDouble())
++        .put("margin",margin)
++        .put("rays",rays)
++        .put("rangeAO",rangeAO.toDouble())
++    fun read(j:JSONObject){
++        adaptive=j.optBoolean("adaptive",false)
++        threshold=j.optDouble("threshold",0.01f.toDouble()).toFloat().coerceIn(0.0001f,1.0f)
++        minimum=j.optInt("minimum",16).coerceIn(2,4096)
++        animated=j.optBoolean("animated",false)
++        width=j.optDouble("width",1.5f.toDouble()).toFloat().coerceIn(0.01f,10.0f)
++        roulette=j.optInt("roulette",3).coerceIn(0,1024)
++        reflect=j.optBoolean("reflect",true)
++        refract=j.optBoolean("refract",true)
++        strength=j.optDouble("strength",0.0f.toDouble()).toFloat().coerceIn(0.0f,1.0f)
++        passes=j.optInt("passes",2).coerceIn(1,4)
++        sigma=j.optDouble("sigma",0.2f.toDouble()).toFloat().coerceIn(0.01f,2.0f)
++        margin=j.optInt("margin",4).coerceIn(0,32)
++        rays=j.optInt("rays",16).coerceIn(1,128)
++        rangeAO=j.optDouble("rangeAO",1.0f.toDouble()).toFloat().coerceIn(0.001f,1000.0f)
++    }
++    fun converged(n:Int,mean:Double,m2:Double)=n>=max(2,minimum) &&
++        m2<=threshold.toDouble().pow(2)*max(.05,abs(mean)).pow(2)*n*(n-1)
++    fun filter(src:FloatArray,w:Int,h:Int):FloatArray{
++        if(strength<=0f)return src
++        var a=src
++        var b=FloatArray(src.size)
++        repeat(passes){pass->
++            val step=1 shl pass
++            for(y in 0 until h)for(x in 0 until w){
++                val i=(y*w+x)*4
++                var r=0f;var g=0f;var blue=0f;var sum=0f
++                val scale=sigma*(.25f+maxOf(a[i],a[i+1],a[i+2]))
++                for(dy in -1..1)for(dx in -1..1){
++                    val xx=x+dx*step;val yy=y+dy*step
++                    if(xx !in 0 until w || yy !in 0 until h)continue
++                    val j=(yy*w+xx)*4
++                    if(abs(a[i+3]-a[j+3])>.01f)continue
++                    val dist=abs(a[i]-a[j])+abs(a[i+1]-a[j+1])+abs(a[i+2]-a[j+2])
++                    val weight=exp(-dist/scale)*(if(dx==0)2 else 1)*(if(dy==0)2 else 1)
++                    r+=a[j]*weight;g+=a[j+1]*weight;blue+=a[j+2]*weight;sum+=weight
++                }
++                b[i]=a[i]+strength*(r/sum-a[i])
++                b[i+1]=a[i+1]+strength*(g/sum-a[i+1])
++                b[i+2]=a[i+2]+strength*(blue/sum-a[i+2]);b[i+3]=a[i+3]
++            }
++            val tmp=a;a=b;b=tmp
++        }
++        return a
++    }
++}
+diff -urN before24/app/src/main/java/com/bms/studio/core/ProjectIO.kt current/app/src/main/java/com/bms/studio/core/ProjectIO.kt
+--- before24/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 05:41:17.454928413 +0000
++++ current/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 07:26:44.054943239 +0000
+@@ -216,7 +216,7 @@
+         val mea = JSONArray(); s.measures.forEach { mea.put(JSONArray().put(v3(it.first)).put(v3(it.second))) }
+         return JSONObject().put("name", s.name).put("objects", objs).put("collections", cols).put("active", s.activeId)
+             .put("cursor", v3(s.cursor)).put("frame", s.frame).put("frameStart", s.frameStart).put("frameEnd", s.frameEnd).put("fps", s.fps)
+-            .put("render23",s.render23.json()).put("world22",s.world22.json()).put("worldColor", fa(s.worldColor)).put("worldStrength", s.worldStrength.toDouble())
++            .put("path24",s.path24.json()).put("render23",s.render23.json()).put("world22",s.world22.json()).put("worldColor", fa(s.worldColor)).put("worldStrength", s.worldStrength.toDouble())
+             .put("resX", s.resX).put("resY", s.resY).put("resPercent", s.resPercent).put("viewLayer", s.viewLayer)
+             .put("annotations", ann).put("measures", mea).put("texts", JSONArray().also { ta -> s.texts.forEach { ta.put(JSONObject().put("name", it.name).put("body", it.body).put("useModule", it.useModule)) } }).put("gravity", v3(s.gravityVector)).put("useGravity",s.useGravity).put("substeps", s.substeps).put("rigidbodyWorld", PhysicsIO.worldToJson(s))
+             .put("cameraId", s.cameraId).put("filmTransparent", s.filmTransparent).put("renderSamples", s.renderSamples).put("exposure", s.exposure.toDouble())
+@@ -344,6 +344,7 @@
+         s.viewTransform = j.optString("viewTransform", "AgX"); s.look = j.optString("look", "None"); s.displayGamma = j.optDouble("displayGamma", 1.0).toFloat(); s.worldUseSky = j.optBoolean("worldUseSky", false)
+         j.optJSONObject("sky")?.let { s.sky = skyFromJson(it) }; s.softShadows = j.optBoolean("softShadows", true); s.outputName = j.optString("outputName", "render")
+         s.useCompositor = j.optBoolean("useCompositor", false); j.optJSONObject("compositor")?.let { s.compositor = treeFromJson(it) }
++        j.optJSONObject("path24")?.let{s.path24.read(it)}
+         j.optJSONObject("render23")?.let{s.render23.read(it)}
+         j.optJSONObject("world22")?.let{s.world22.read(it)}
+         s.worldColor = rfa(j.optJSONArray("worldColor"), s.worldColor); s.worldStrength = j.optDouble("worldStrength", 1.0).toFloat()
+diff -urN before24/app/src/main/java/com/bms/studio/core/PropertyCopy.kt current/app/src/main/java/com/bms/studio/core/PropertyCopy.kt
+--- before24/app/src/main/java/com/bms/studio/core/PropertyCopy.kt	2026-12-29 05:41:17.455175162 +0000
++++ current/app/src/main/java/com/bms/studio/core/PropertyCopy.kt	2026-12-29 07:26:44.055199155 +0000
+@@ -16,6 +16,7 @@
+         val a=src.output6;val b=dst.output6
+         when(tab){
+             "Render"->{
++                dst.path24.read(src.path24.json())
+                 dst.render23.read(src.render23.json())
+                 dst.renderEngine=src.renderEngine;dst.ptSamples=src.ptSamples;dst.ptSeed=src.ptSeed
+                 dst.ptMaxBounces=src.ptMaxBounces;dst.ptGlossyBounces=src.ptGlossyBounces;dst.ptDiffuseBounces=src.ptDiffuseBounces
+diff -urN before24/app/src/main/java/com/bms/studio/core/Retopo.kt current/app/src/main/java/com/bms/studio/core/Retopo.kt
+--- before24/app/src/main/java/com/bms/studio/core/Retopo.kt	2026-12-28 11:38:14.898071253 +0000
++++ current/app/src/main/java/com/bms/studio/core/Retopo.kt	2026-12-29 07:27:04.442514996 +0000
+@@ -147,7 +147,7 @@
+     }
+     data class Bake(val argb:IntArray,val covered:Int,val overlaps:Int)
+     /** Nearest-surface tangent-space transfer. Pixels use the PNG top-down convention. */
+-    fun bake(high:Mesh,low:Mesh,size:Int):Bake {
++    fun bake(high:Mesh,low:Mesh,size:Int,mode24:Int=0,options:Path24=Path24()):Bake {
+         require(size in 8..2048 && low.hasUV() && high.faces.isNotEmpty()) {"A surface and low mesh UVs are required"}
+         val tree=ModifiersP5.treeOf(high,M4.identity())
+         val highNormals=if(high.smooth)high.vertexNormals() else null
+@@ -195,12 +195,28 @@
+                                 detail=(highNormals[p]*(1-l-z)+highNormals[q]*l+highNormals[r]*z).normalized()
+                             }
+                         }
+-                        pixels[idx]=(255 shl 24) or (channel(detail.dot(t)) shl 16) or (channel(detail.dot(b)) shl 8) or channel(detail.dot(n))
++                        pixels[idx]=when(mode24){
++                            1->(255 shl 24) or (channel(n.x) shl 16) or (channel(n.y) shl 8) or channel(n.z)
++                            2->{
++                                val origin=a+e*u+g*v+n*.0001f
++                                var clear=0
++                                for(j in 0 until options.rays){
++                                    val radius=sqrt((j+.5f)/options.rays)
++                                    val angle=j*2.3999632f
++                                    val dir=t*(radius*cos(angle))+b*(radius*sin(angle))+n*sqrt(1f-radius*radius)
++                                    if(tree.ray(origin,dir,options.rangeAO)==null)clear++
++                                }
++                                (255 shl 24) or ((255*clear/options.rays)*0x010101)
++                            }
++                            3->(255 shl 24) or (((px+.5f)*255/size).roundToInt() shl 16) or (((py+.5f)*255/size).roundToInt() shl 8)
++                            else->(255 shl 24) or (channel(detail.dot(t)) shl 16) or (channel(detail.dot(b)) shl 8) or channel(detail.dot(n))
++                        }
+                         hits++
+                     }
+             }
+         }
+         require(hits>0) {"No covered pixels. Use a new UV atlas."}
++        repeat(if(mode24==0)1 else options.margin){
+         val copy=pixels.clone()
+         for(i in pixels.indices)if(copy[i]==0){
+             val px=i%size
+@@ -209,9 +225,10 @@
+                 px<size-1 && copy[i+1]!=0 -> copy[i+1]
+                 i>=size && copy[i-size]!=0 -> copy[i-size]
+                 i+size<copy.size && copy[i+size]!=0 -> copy[i+size]
+-                else -> 0xff8080ff.toInt()
++                else -> if(mode24==0)0xff8080ff.toInt() else 0
+             }
+         }
++        }
+         return Bake(pixels,hits,overlap)
+     }
+     fun normalMaterial(original:Material?,image:Long):Material {
+diff -urN before24/app/src/main/java/com/bms/studio/core/Scene.kt current/app/src/main/java/com/bms/studio/core/Scene.kt
+--- before24/app/src/main/java/com/bms/studio/core/Scene.kt	2026-12-29 05:41:17.453733516 +0000
++++ current/app/src/main/java/com/bms/studio/core/Scene.kt	2026-12-29 07:26:44.053760093 +0000
+@@ -239,6 +239,7 @@
+     var activeId = 0L
+     var cursor = Vec3.ZERO
+     var frame = 1; var frameStart = 1; var frameEnd = 250; var fps = 24
++    val path24=Path24()
+     val render23=Render23()
+     val world22=World22()
+     var worldColor = floatArrayOf(0.05f, 0.05f, 0.05f)
+diff -urN before24/app/src/main/java/com/bms/studio/core/render/PathTracer.kt current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt
+--- before24/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 04:27:30.352739778 +0000
++++ current/app/src/main/java/com/bms/studio/core/render/PathTracer.kt	2026-12-29 07:26:44.062578624 +0000
+@@ -21,10 +21,10 @@
+         var samples: Int = 64, var maxBounces: Int = 12, var diffuse: Int = 4, var glossy: Int = 4, var transmission: Int = 12,
+         var transparent: Int = 8, var clampDirect: Float = 0f, var clampIndirect: Float = 10f, var seed: Int = 0,
+         var filterWidth: Float = 1.5f, var threads: Int = Runtime.getRuntime().availableProcessors().coerceIn(1, 8),
+-        var filmTransparent: Boolean = false) {
++        var filmTransparent: Boolean = false, val options:Path24=Path24()) {
+         companion object {
+             fun from(s: Scene) = Settings(s.ptSamples.coerceAtLeast(1), s.ptMaxBounces, s.ptDiffuseBounces, s.ptGlossyBounces, s.ptTransmissionBounces,
+-                s.ptTransparentBounces, s.ptClampDirect, s.ptClampIndirect, s.ptSeed, filmTransparent = s.filmTransparent)
++                s.ptTransparentBounces, s.ptClampDirect, s.ptClampIndirect, s.ptSeed+(if(s.path24.animated)s.frame else 0),filterWidth=s.path24.width,filmTransparent=s.filmTransparent,options=Path24().apply{read(s.path24.json())})
+         }
+     }
+ 
+@@ -234,7 +234,13 @@
+     fun render(settings: Settings, cancel: AtomicBoolean = AtomicBoolean(false), progress: ((Int, Int) -> Unit)? = null,
+                preview: ((FloatArray, Int) -> Unit)? = null): FloatArray {
+         val w = width; val h = height
++        val counts=if(settings.options.adaptive)IntArray(w*h) else null
++        val moments=if(counts!=null)DoubleArray(w*h) else null
+         val accum = DoubleArray(w * h * 4)
++        fun image24(n:Int):FloatArray{
++            if(counts==null)return average(accum,n)
++            return FloatArray(accum.size){(accum[it]/max(1,abs(counts[it/4]))).toFloat()}
++        }
+         val pool = Executors.newFixedThreadPool(max(1, settings.threads))
+         val tile = 32; val tilesX = (w + tile - 1) / tile; val tilesY = (h + tile - 1) / tile
+         var done = 0
+@@ -251,22 +257,37 @@
+                         val tx0 = (ti % tilesX) * tile; val ty0 = (ti / tilesX) * tile
+                         for (y in ty0 until min(h, ty0 + tile)) for (x in tx0 until min(w, tx0 + tile)) {
+                             val o = (y * w + x) * 4
++                            val pixel=o/4
++                            if(counts!=null && counts[pixel]<0)continue
+                             for (s in s0 until s0 + n) {
+                                 val rng = Rng(((settings.seed.toLong() * 0x9E3779B1L + y) * 0x85EBCA77L + x) * 0xC2B2AE3DL + s)
+                                 val r = samplePixel(wk, x, y, rng, settings)
++                                if(counts!=null && moments!=null){
++                                    val value=.2126*r[0]+.7152*r[1]+.0722*r[2]+.25*r[3]
++                                    val mean=if(s==0)0.0 else (.2126*accum[o]+.7152*accum[o+1]+.0722*accum[o+2]+.25*accum[o+3])/s
++                                    moments[pixel]+=(value-mean)*(value-mean)*s/(s+1)
++                                    counts[pixel]=s+1
++                                }
+                                 accum[o] += r[0].toDouble(); accum[o + 1] += r[1].toDouble(); accum[o + 2] += r[2].toDouble(); accum[o + 3] += r[3].toDouble()
+                             }
++                            if(counts!=null && moments!=null){
++                                val count=counts[pixel]
++                                val mean=(.2126*accum[o]+.7152*accum[o+1]+.0722*accum[o+2]+.25*accum[o+3])/count
++                                if(settings.options.converged(count,mean,moments[pixel]))counts[pixel]=-count
++                            }
+                         }
+                     }
+                 } }
+                 jobs.forEach { it.get() }
+                 if (cancel.get()) break
+                 done += n; pass = min(pass * 2, 64)
++                if(counts!=null && counts.all{it<0}){progress?.invoke(settings.samples,settings.samples);break}
+                 progress?.invoke(done, settings.samples)
+-                if (preview != null && done < settings.samples) preview(average(accum, done), done)
++                if (preview != null && done < settings.samples) preview(image24(done), done)
+             }
+         } finally { pool.shutdownNow() }
+-        return average(accum, max(done, 1))
++        val img=image24(max(done,1))
++        return if(cancel.get())img else settings.options.filter(img,w,h)
+     }
+ 
+     private fun average(a: DoubleArray, n: Int): FloatArray { val inv = 1.0 / n; return FloatArray(a.size) { (a[it] * inv).toFloat() } }
+@@ -274,7 +295,7 @@
+     private val out4 = ThreadLocal.withInitial { FloatArray(4) }
+ 
+     private fun samplePixel(wk: Worker, x: Int, y: Int, rng: Rng, st: Settings): FloatArray {
+-        val fx = x + 0.5f + filterSample(rng.next()); val fy = y + 0.5f + filterSample(rng.next())
++        val fx = x + 0.5f + filterSample(rng.next())*(st.filterWidth/1.5f); val fy = y + 0.5f + filterSample(rng.next())*(st.filterWidth/1.5f)
+         val splitX=capture.layout==1 && width>1
+         val splitY=capture.layout==2 && height>1
+         val second=splitX&&x>=width/2 || splitY&&y>=height/2
+@@ -437,6 +458,8 @@
+                 else if (transmitted) { nTrans++; if (nTrans > st.transmission) break }
+                 else { nGloss++; if (nGloss > st.glossy) break }
+             }
++            if(nDiff>0 && wk.lab[0]!=2 && rayKind!=2 &&
++                !(if(transmitted)st.options.refract else st.options.reflect))break
+             // reject directions on the wrong side of the geometric surface (shading-normal leaks)
+             val ngd = ndx * ctx.ngx + ndy * ctx.ngy + ndz * ctx.ngz
+             if (transmitted != (ngd < 0f)) break
+@@ -445,7 +468,7 @@
+             val isTransparentStep = pdf < 0f && wk.lab[0] == 2
+             if (!isTransparentStep) { bounce++; cameraRay = false } else if (cameraRay) alpha = 0f
+             // Russian roulette (Cycles: after min bounces, terminate by throughput)
+-            if (bounce >= 3) { val q = min(max(tr, max(tg, tb)), 1f); if (q < 1f) { if (rng.next() >= q) break; tr /= q; tg /= q; tb /= q } }
++            if (bounce >= st.options.roulette) { val q = min(max(tr, max(tg, tb)), 1f); if (q < 1f) { if (rng.next() >= q) break; tr /= q; tg /= q; tb /= q } }
+             val eps = 1e-4f * max(1f, max(abs(ctx.px), max(abs(ctx.py), abs(ctx.pz))))
+             val sgn = if (ngd < 0f) -1f else 1f
+             ox = ctx.px + ctx.ngx * eps * sgn; oy = ctx.py + ctx.ngy * eps * sgn; oz = ctx.pz + ctx.ngz * eps * sgn
+diff -urN before24/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before24/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 05:41:17.459271228 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 07:26:44.059070589 +0000
+@@ -480,7 +480,7 @@
+     companion object {
+         val TAB_KEYWORDS: Map<String, List<String>> = mapOf(
+             "Tool" to listOf("Tool","Workspace","Pin Scene","Filter Add-ons","Stroke","Stabilizer","Falloff","Hardness","Spacing","Pressure","Proportional Editing","Texture","Alpha","Weight","Blend","Mirror","Snap Base","Axis Lock","Grid Step", "Snap", "Orientation", "Pivot", "Brush", "Radius", "Strength", "Symmetry", "Proportional", "Snap (1 m / 15° / 0.1)", "Orientation", "Pivot", "Extend (multi-select)", "3D Cursor Location", "Reset Cursor to World Origin", "Clear All Annotations", "Clear Measurements", "Proportional Editing (Edit Mode)", "Enabled", "Connected Only", "Radius", "Falloff", "Add Object Defaults", "Size", "Segments"),
+-            "Render" to listOf("Real-Time Sampling","Screen Tracing","Fast GI Approximation","Shadow Maps","Clamping","Scene Overrides","Trace Steps","Resolution Divisor","Screen Tracing","Reflections","Refraction","Max Roughness","Thickness Scale","Trace Distance Scale","Edge Fade","Diffuse Bounce","Bounce Strength","Ambient Occlusion","Occlusion Samples","Distance Scale","Occlusion Strength","Shadow Lights","Contact Shadows","Filter Radius","Bias Scale","Direct Light","Indirect Light","Render", "Engine", "Path Tracer", "Samples", "Bounces", "Color Management", "AgX", "Filmic", "Exposure", "Gamma", "Denoise", "Bloom", "Render Engine", "Engine", "Render Image (F12)", "Render Animation (Ctrl F12)", "Path Tracer Sampling", "Denoise", "Samples", "Seed", "Clamp Direct", "Clamp Indirect", "Light Paths (Max Bounces)", "Total", "Diffuse", "Glossy", "Transmission", "Transparent", "Color Management", "View Transform", "Look", "Gamma", "Sampling", "Anti-Aliasing", "Shadows", "Soft Shadows (PCF)", "Film", "Exposure", "Camera", "Scene Camera"),
++            "Render" to listOf("Adaptive Sampling","Noise Threshold","Bake","Caustics","Linear Denoising","Real-Time Sampling","Screen Tracing","Fast GI Approximation","Shadow Maps","Clamping","Scene Overrides","Trace Steps","Resolution Divisor","Screen Tracing","Reflections","Refraction","Max Roughness","Thickness Scale","Trace Distance Scale","Edge Fade","Diffuse Bounce","Bounce Strength","Ambient Occlusion","Occlusion Samples","Distance Scale","Occlusion Strength","Shadow Lights","Contact Shadows","Filter Radius","Bias Scale","Direct Light","Indirect Light","Render", "Engine", "Path Tracer", "Samples", "Bounces", "Color Management", "AgX", "Filmic", "Exposure", "Gamma", "Denoise", "Bloom", "Render Engine", "Engine", "Render Image (F12)", "Render Animation (Ctrl F12)", "Path Tracer Sampling", "Denoise", "Samples", "Seed", "Clamp Direct", "Clamp Indirect", "Light Paths (Max Bounces)", "Total", "Diffuse", "Glossy", "Transmission", "Transparent", "Color Management", "View Transform", "Look", "Gamma", "Sampling", "Anti-Aliasing", "Shadows", "Soft Shadows (PCF)", "Film", "Exposure", "Camera", "Scene Camera"),
+             "Output" to listOf("Output", "Resolution", "Frame Start", "Frame End", "FPS", "Format", "PNG", "Aspect", "Format", "Resolution Presets…", "Resolution", "Swap X / Y", "Resolution X", "Resolution Y", "Frame Rate", "Output", "File Name", "Image", "JPEG Quality", "Animation", "Bitrate", "Frame Range", "Frame Start", "End"),
+             "View Layer" to listOf("View Layer", "Passes", "AOV", "Z", "Normal", "Denoising", "View Layer", "Name", "Pass", "Transparent Film", "Collections"),
+             "Scene" to listOf("Scene","Temperature","Keying Set","Unit Scale","Unit System","Rotation","Mass","Time","Mute","Offset","Copy Settings","Custom Properties", "Units", "Gravity", "Rigid Body World", "Substeps", "Solver Iterations", "Active Camera", "Scene", "Name", "Length", "Gravity", "Camera", "MP4 Audio · Choose AAC / M4A…", "Remove Audio"),
+@@ -2208,6 +2208,55 @@
+                     button(p, "Render Image (F12)") { onRender?.invoke() }
+                     button(p, "Render Animation (Ctrl F12)") { onRenderAnim?.invoke() }
+                 }
++                val path24=ed.scene.path24
++                section("Adaptive Sampling"){p->
++                    check(p,"Adaptive Sampling",{path24.adaptive}){path24.adaptive=it}
++                    num(p,"Noise Threshold",{path24.threshold},{path24.threshold=it},.001f,0.0001f,1.0f)
++                    num(p,"Min Samples",{path24.minimum.toFloat()},{path24.minimum=it.roundToInt()},1f,2.0f,4096.0f,isInt=true)
++                    check(p,"Animated Seed",{path24.animated}){path24.animated=it}
++                    num(p,"Blackman-Harris Width",{path24.width},{path24.width=it},.01f,0.01f,10.0f)
++                }
++                section("Light Paths • Advanced"){p->
++                    num(p,"Min Light Bounces",{path24.roulette.toFloat()},{path24.roulette=it.roundToInt()},1f,0.0f,1024.0f,isInt=true)
++                    check(p,"Reflective Caustics",{path24.reflect}){path24.reflect=it}
++                    check(p,"Refractive Caustics",{path24.refract}){path24.refract=it}
++                }
++                section("Linear Denoising"){p->
++                    num(p,"Strength",{path24.strength},{path24.strength=it},.01f,0.0f,1.0f)
++                    num(p,"Filter Passes",{path24.passes.toFloat()},{path24.passes=it.roundToInt()},1f,1.0f,4.0f,isInt=true)
++                    num(p,"Edge Threshold",{path24.sigma},{path24.sigma=it},.01f,0.01f,2.0f)
++                }
++                section("Bake • Mesh UV"){p->
++                    num(p,"Margin (px)",{path24.margin.toFloat()},{path24.margin=it.roundToInt()},1f,0.0f,32.0f,isInt=true)
++                    num(p,"AO Rays",{path24.rays.toFloat()},{path24.rays=it.roundToInt()},1f,1.0f,128.0f,isInt=true)
++                    num(p,"AO Distance",{path24.rangeAO},{path24.rangeAO=it},.01f,0.001f,1000.0f)
++                    label(p,"Active base mesh · existing UVs · object space. Overlapping pixels use the first face.")
++                    button(p,"Bake to PNG…"){
++                        val source=ed.scene.active?.mesh
++                        if(source==null || !source.hasUV())toast("Select a mesh with UVs")
++                        else Dialogs.choice(context,"Bake Type",listOf("Normal · Object","Ambient Occlusion","UV","Normal · Tangent")){kind->
++                            Dialogs.choice(context,"Texture Size",listOf("128","256","512","1024")){index->
++                                val size=128 shl index
++                                val mesh=source.copy()
++                                val options=Path24().apply{read(path24.json())}
++                                toast("Baking…")
++                                Thread{
++                                    val result=runCatching{
++                                        val pixels=Retopo.bake(mesh,mesh,size,kind+1,options)
++                                        val bmp=android.graphics.Bitmap.createBitmap(pixels.argb,size,size,android.graphics.Bitmap.Config.ARGB_8888)
++                                        val bytes=java.io.ByteArrayOutputStream()
++                                        try{check(bmp.compress(android.graphics.Bitmap.CompressFormat.PNG,100,bytes))}finally{bmp.recycle()}
++                                        bytes.toByteArray() to pixels.overlaps
++                                    }
++                                    post{result.onSuccess{data->
++                                        toast("Repeated UV samples: "+data.second)
++                                        onFile15?.invoke("Bake.png",data.first,{})
++                                    }.onFailure{toast(it.message?:"Bake failed")}}
++                                }.start()
++                            }
++                        }
++                    }
++                }
+                 section("Path Tracer Sampling") { p ->
+                     num(p,"Denoise",{out.denoise},{out.denoise=it},.05f,0f,1f)
+                     label(p,"Edge-aware smoothing on the final path-traced image.")
+diff -urN before24/app/src/test/java/com/bms/studio/core/Phase24Test.kt current/app/src/test/java/com/bms/studio/core/Phase24Test.kt
+--- before24/app/src/test/java/com/bms/studio/core/Phase24Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Phase24Test.kt	2026-12-29 07:27:27.249068331 +0000
+@@ -0,0 +1,49 @@
++package com.bms.studio.core
++import com.bms.studio.core.render.PathTracer
++import org.junit.Test
++import org.junit.Assert.*
++class Phase24Test {
++    @Test fun persistence(){
++        val s=Scene.defaultScene()
++        s.path24.apply{adaptive=true;minimum=8;reflect=false;animated=true;passes=3;margin=12}
++        val saved=ProjectIO.projectFromString(ProjectIO.projectToString(s))
++        val p=PathTracer.Settings.from(saved)
++        assertEquals(saved.ptSeed+saved.frame,p.seed)
++        assertTrue(p.options.adaptive);assertFalse(p.options.reflect)
++        assertEquals(12,p.options.margin);assertEquals(3,p.options.passes)
++    }
++    @Test fun noise(){
++        val p=Path24()
++        assertFalse(p.converged(4,1.0,0.0))
++        assertTrue(p.converged(16,1.0,0.0))
++        assertFalse(p.converged(16,1.0,3.0))
++    }
++    @Test fun linearDenoise(){
++        val p=Path24().apply{strength=1f;passes=1}
++        val a=p.filter(floatArrayOf(.4f,.4f,.4f,1f,.41f,.41f,.41f,1f,0f,0f,0f,0f),3,1)
++        assertTrue(a[0]>.4f && a[0]<.41f)
++        assertEquals(0f,a[8],0f);assertEquals(0f,a[11],0f)
++    }
++    @Test fun adaptiveImage(){
++        val t=PathTracer(Scene.defaultScene());t.build(8,8)
++        val st=PathTracer.Settings(samples=4,threads=1)
++        val fixed=t.render(st)
++        st.options.adaptive=true
++        assertArrayEquals(fixed,t.render(st),.000001f)
++        st.options.minimum=2;st.options.strength=.3f
++        assertTrue(t.render(st).all{it.isFinite()})
++    }
++    @Test fun uvBake(){
++        val m=Mesh.cube()
++        Retopo.atlas(m,32)
++        val p=Path24().apply{margin=0;rays=4}
++        for(mode in 1..4){
++            val result=Retopo.bake(m,m,32,mode,p)
++            assertTrue(result.covered>0)
++            assertEquals(result.covered,result.argb.count{it!=0})
++        }
++        p.margin=2
++        val expanded=Retopo.bake(m,m,32,3,p)
++        assertTrue(expanded.argb.count{it!=0}>expanded.covered)
++    }
++}
+diff -urN before24/docs/Properties-Phase24.md current/docs/Properties-Phase24.md
+--- before24/docs/Properties-Phase24.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase24.md	2026-12-29 07:27:04.456150147 +0000
+@@ -0,0 +1,4 @@
++# Path tracing • 1.87.32
++Render → BMS Path Tracer. Adaptive sampling checks relative standard error of luminance with alpha at pass boundaries. Samples is the maximum. Animated Seed adds the frame. Minimum bounces controls roulette. Caustic switches reject glossy reflection and transmission continuations after diffuse events. Volume bounces remain under World.
++Linear Denoising runs a multiscale edge-aware filter before display conversion. Set Strength above zero. The original output smoothing runs separately.
++Bake exports PNG from the active base mesh with existing UVs. AO uses object-space distances and self-occlusion only. Overlapping islands use the first face. The margin expands covered pixels. No full Cycles backend, OIDN, OptiX or combined light bake.
+diff -urN before24/tools/compare_phase22.py current/tools/compare_phase22.py
+--- before24/tools/compare_phase22.py	2026-12-29 05:41:47.165688918 +0000
++++ current/tools/compare_phase22.py	2026-12-29 07:27:04.456150147 +0000
+@@ -31,3 +31,7 @@
+ settings23=scene23.eevee
+ options23=settings23.ray_tracing_options
+ print('Blender 4.3 Render reference:',scene23.render.engine,settings23.taa_render_samples,options23.screen_trace_thickness,options23.trace_max_roughness,options23.resolution_scale)
++
++if hasattr(bpy.context.scene,'cycles'):
++    c24=bpy.context.scene.cycles
++    print('Blender 4.3 Cycles reference',c24.adaptive_threshold,c24.max_bounces,c24.diffuse_bounces,c24.glossy_bounces,c24.transmission_bounces,c24.caustics_reflective,c24.caustics_refractive)
