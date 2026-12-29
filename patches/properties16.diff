@@ -1,0 +1,603 @@
+diff -urN before16/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before16/.github/workflows/viewport.yml	2026-12-28 16:57:10.097837968 +0000
++++ current/.github/workflows/viewport.yml	2026-12-28 23:19:26.960629161 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase15-1.87.23
++          name: BMS-Properties-Phase16-1.87.24
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before16/app/build.gradle.kts current/app/build.gradle.kts
+--- before16/app/build.gradle.kts	2026-12-28 16:57:10.096335432 +0000
++++ current/app/build.gradle.kts	2026-12-28 23:19:26.958468178 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 180
+-        versionName = "1.87.23-properties-phase15"
++        versionCode = 181
++        versionName = "1.87.24-properties-phase16"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before16/app/src/main/java/com/bms/studio/core/Constraint16.kt current/app/src/main/java/com/bms/studio/core/Constraint16.kt
+--- before16/app/src/main/java/com/bms/studio/core/Constraint16.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/Constraint16.kt	2026-12-28 23:18:24.486186554 +0000
+@@ -0,0 +1,190 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++
++import kotlin.math.*
++import org.json.JSONArray
++
++object Constraint16 {
++    private fun vec(f:(Int)->Float)=Vec3(f(0),f(1),f(2))
++    private fun position(m:FloatArray)=Vec3(m[12],m[13],m[14])
++    private fun at(m:FloatArray,p:Vec3)=m.clone().also{for(i in 0..2)it[12+i]=p[i]}
++    fun invert(c:Constraint,p:Vec3)=vec{if(c.value16("invert$it")>0f)-p[it] else p[it]}
++    fun setInverse(c:Constraint,w:FloatArray){
++        val a=JSONArray()
++        M4.invert(w).forEach{a.put(it.toDouble())}
++        c.settings16.put("inverse",a)
++    }
++    fun parent(c:Constraint,w:FloatArray):FloatArray{
++        val a=c.settings16.optJSONArray("inverse")
++        val inv=if(a?.length()==16)FloatArray(16){a.optDouble(it,0.0).toFloat()} else M4.identity()
++        if(!c.settings16.has("channels"))return M4.mul(w,inv)
++        fun filter(m:FloatArray):FloatArray{
++            val (l,r,s)=Constraints.decompose(m)
++            return M4.trs(vec{if(c.value16("ch$it",1f)>0)l[it] else 0f},
++                vec{if(c.value16("ch${it+3}",1f)>0)r[it] else 0f},
++                vec{if(c.value16("ch${it+6}",1f)>0)s[it] else 1f})
++        }
++        return M4.mul(filter(w),filter(inv))
++    }
++    private fun blend(a:FloatArray,b:FloatArray,t:Float):FloatArray{
++        if(t>=1f)return b
++        val (l,r,s)=Constraints.decompose(a)
++        val (p,q,v)=Constraints.decompose(b)
++        val delta=vec{((q[it]-r[it]+540f)%360f)-180f}
++        return M4.trs(l+(p-l)*t,r+delta*t,s+(v-s)*t)
++    }
++    fun evaluate(scene:Scene,o:SceneObject,world:FloatArray,stack:List<Constraint>,space:FloatArray?,depth:Int=0):FloatArray{
++        var m=world
++        for(c in stack){
++            if(!c.enabled || c.influence<=0f)continue
++            val target=scene.byId(c.target)?.takeUnless{it.id==o.id}
++            if(c.type.needsTarget && target==null)continue
++            val local=space!=null && c.value16("ownerLocal")>0
++            val src=if(local)M4.mul(M4.invert(space!!),m) else m
++            var tw=target?.takeIf{c.type.needsTarget}?.let{
++                val w=scene.worldMatrix(it,depth+8)
++                val par=if(c.value16("targetLocal")>0)scene.parentSpace(it,depth+8) else null
++                if(par!=null)M4.mul(M4.invert(par),w) else w
++            }
++            val bone=c.settings16.optString("bone","")
++            if(bone.isNotEmpty() && target!=null && tw!=null && c.type!=ConType.ARMATURE){
++                val arm=target.armature?:continue
++                val idx=arm.index(bone)
++                if(idx<0)continue
++                tw=M4.mul(tw,Arm.poseMatrices(arm)[idx])
++            }
++            val result=if(c.type.ordinal<=ConType.MAINTAIN_VOLUME.ordinal){
++                Constraints.apply(src,listOf(c),o.id){tw}
++            }else{
++                val next=extra(scene,src,c,target?:continue,tw?:continue)?:continue
++                blend(src,next,c.influence)
++            }
++            if(result.all{it.isFinite()})m=if(local)M4.mul(space!!,result) else result
++        }
++        return m
++    }
++    private fun extra(scene:Scene,m:FloatArray,c:Constraint,obj:SceneObject,w:FloatArray):FloatArray?{
++        val (l,r,s)=Constraints.decompose(m)
++        val (p,q,v)=Constraints.decompose(w)
++        fun f(k:String,d:Float=0f)=c.value16(k,d)
++        fun index(k:String)=f(k).toInt().coerceIn(0,2)
++        fun fraction(x:Float,a:Float,b:Float):Float{
++            if(a==b)return 0f
++            val u=(x-a)/(b-a)
++            return if(f("extend")>0)u else u.coerceIn(0f,1f)
++        }
++        return when(c.type){
++            ConType.TRANSFORM->{
++                val from=listOf(p,q,v)[index("from")]
++                val to=index("to")
++                val out=vec{i->
++                    val k=f("axis$i",i.toFloat()).toInt().coerceIn(0,2)
++                    val u=fraction(from[k],f("min$k"),f("max$k",1f))
++                    val a=f("lo$i")
++                    a+(f("hi$i",1f)-a)*u
++                }
++                when(to){
++                    0->at(m,if(c.offset)l+out else out)
++                    1->M4.trs(l,if(c.offset)r+out else out,s)
++                    else->M4.trs(l,r,if(c.offset)s.mul(out) else out)
++                }
++            }
++            ConType.PIVOT->{
++                val center=p+vec{f("pivot$it")}
++                at(m,center+M4.transformDir(M4.rotationEuler(r),l-center))
++            }
++            ConType.ARMATURE->{
++                val arm=obj.armature?:return null
++                val pose=Arm.skinMatrices(arm,Arm.poseMatrices(arm))
++                val weights=arm.bones.map{f("weight:"+it.name).coerceAtLeast(0f)}
++                val sum=weights.sum()
++                if(sum<=0f)return null
++                val skin=FloatArray(16)
++                for(i in weights.indices)for(j in skin.indices)skin[j]+=pose[i][j]*weights[i]/sum
++                M4.mul(w,M4.mul(skin,M4.mul(M4.invert(w),m)))
++            }
++            ConType.SHRINKWRAP->{
++                val mesh=obj.baseMesh()?:return null
++                if(mesh.verts.isEmpty())return null
++                val tmp=Mesh()
++                tmp.verts.add(l)
++                val d=Modifier(ModType.SHRINKWRAP)
++                for(i in 0..2)d.p[listOf("px","py","pz")[i]]=if(i==c.trackAxis%3)1f else 0f
++                d.p["pos"]=if(c.trackAxis<3 || c.offset)1f else 0f
++                d.p["neg"]=if(c.trackAxis>=3 || c.offset)1f else 0f
++                d.p["limit13"]=f("limit")
++                ModifiersP5.shrinkwrap(tmp,mesh,w,ModifiersP5.WrapMethod.values()[f("method").toInt().coerceIn(0,3)],
++                    ModifiersP5.WrapMode.values()[f("mode").toInt().coerceIn(0,4)],f("distance"),null,false,d)
++                at(m,tmp.verts.first())
++            }
++            ConType.FOLLOW_PATH,ConType.CLAMP_TO->{
++                val cd=obj.curve?:return null
++                val sp=cd.splines.firstOrNull()?:return null
++                if(sp.pts.size<2)return null
++                val pts=CurveGen.sample(sp,cd.resolution.coerceIn(1,128)).map{M4.transformPoint(w,it)}.toMutableList()
++                if(pts.size<2)return null
++                if(sp.cyclic)pts.add(pts.first())
++                val clamp=c.type==ConType.CLAMP_TO
++                val u=if(clamp){
++                    val span=vec{k->pts.maxOf{it[k]}-pts.minOf{it[k]}}
++                    val k=if(f("auto",1f)>0)(0..2).maxByOrNull{span[it]}!! else index("axis")
++                    (l[k]-pts.minOf{it[k]})/max(1e-7f,span[k])
++                }else if(f("fixed")>0)f("factor") else (scene.frame-f("start",1f)-f("offset"))/max(1f,f("duration",100f))
++                val factor=if(if(clamp)c.offset else sp.cyclic)u-floor(u) else u.coerceIn(0f,1f)
++                val lengths=pts.zipWithNext{a,b->(b-a).length()}
++                var dist=lengths.sum()*factor
++                for(i in lengths.indices){
++                    val length=lengths[i]
++                    if(dist>length && i<lengths.lastIndex){dist-=length;continue}
++                    val diff=pts[i+1]-pts[i]
++                    val point=pts[i]+diff*(dist/max(length,1e-8f)).coerceIn(0f,1f)
++                    if(clamp)return at(m,point)
++                    var basis=at(w,Vec3.ZERO)
++                    if(f("follow")>0 && diff.length()>1e-6f){
++                        val track=Constraint(ConType.TRACK_TO).also{it.trackAxis=c.trackAxis;it.upAxis=c.upAxis;it.target=1}
++                        basis=Constraints.apply(M4.identity(),listOf(track),0L){M4.translation(diff)}
++                    }
++                    return M4.mul(at(basis,point),m)
++                }
++                null
++            }
++            ConType.ACTION,ConType.TRANSFORM_CACHE,ConType.FOLLOW_TRACK,ConType.CAMERA_SOLVER,ConType.OBJECT_SOLVER->{
++                val action=c.type==ConType.ACTION
++                val anim=obj.anim
++                val frame=if(action){
++                    val u=fraction(listOf(p,q,v)[index("from")][index("axis")],f("min"),f("max",1f))
++                    f("start",1f)+u*(f("end",250f)-f("start",1f))
++                }else scene.frame*f("speed",1f)+f("offset")
++                val values=if(action)floatArrayOf(0f,0f,0f,0f,0f,0f,1f,1f,1f) else obj.transformArray()
++                if(anim==null && action)return null
++                anim?.curves?.forEach{curve->
++                    val channel=Anim.TRANSFORM.indexOf(curve.path)
++                    if(channel>=0 && curve.index in 0..2 && !curve.mute && curve.keys.isNotEmpty())
++                        values[channel*3+curve.index]=curve.evaluate(frame)
++                }
++                val sample=M4.trs(vec{values[it]},vec{values[it+3]},vec{values[it+6]})
++                val result=if(action || obj.parentId==0L && anim!=null)sample else w
++                when(c.type){
++                    ConType.FOLLOW_TRACK->at(m,position(result)+if(c.offset)l else Vec3.ZERO)
++                    ConType.CAMERA_SOLVER->M4.mul(result,m)
++                    ConType.OBJECT_SOLVER->M4.mul(parent(c,result),m)
++                    ConType.ACTION->if(c.offset)result else M4.mul(m,result)
++                    else->result
++                }
++            }
++            else->null
++        }
++    }
++    fun bake(scene:Scene,o:SceneObject,index:Int){
++        val c=o.constraints[index]
++        val par=scene.parentSpace(o)
++        val w=evaluate(scene,o,scene.worldMatrixNoConstraints(o),listOf(c),par)
++        val local=if(par==null)w else M4.mul(M4.invert(par),w)
++        val (l,_,s)=Constraints.decompose(local)
++        val rot=M4.mul(M4.invert(M4.rotationEuler(o.deltaRotation)),local)
++        o.location=l-o.deltaLocation
++        o.rotation=Constraints.decompose(rot).second
++        o.scale=vec{if(abs(o.deltaScale[it])<1e-8f)o.scale[it] else s[it]/o.deltaScale[it]}
++        o.constraints.removeAt(index)
++    }
++}
+diff -urN before16/app/src/main/java/com/bms/studio/core/Constraints.kt current/app/src/main/java/com/bms/studio/core/Constraints.kt
+--- before16/app/src/main/java/com/bms/studio/core/Constraints.kt	2026-12-28 11:38:14.887615344 +0000
++++ current/app/src/main/java/com/bms/studio/core/Constraints.kt	2026-12-28 23:17:27.944143247 +0000
+@@ -7,14 +7,19 @@
+     COPY_TRANSFORMS("Copy Transforms"), CHILD_OF("Child Of"), STRETCH_TO("Stretch To"),
+     TRACK_TO("Track To"), DAMPED_TRACK("Damped Track"),
+     LIMIT_LOCATION("Limit Location"), LIMIT_ROTATION("Limit Rotation"), LIMIT_SCALE("Limit Scale"),
+-    LIMIT_DISTANCE("Limit Distance"), FLOOR("Floor"), LOCKED_TRACK("Locked Track"), MAINTAIN_VOLUME("Maintain Volume");
+-    val needsTarget get() = this == COPY_LOCATION || this == COPY_ROTATION || this == COPY_SCALE ||
++    LIMIT_DISTANCE("Limit Distance"), FLOOR("Floor"), LOCKED_TRACK("Locked Track"), MAINTAIN_VOLUME("Maintain Volume"),
++    ACTION("Action"), ARMATURE("Armature"), CLAMP_TO("Clamp To"), FOLLOW_PATH("Follow Path"),
++    PIVOT("Pivot"), SHRINKWRAP("Shrinkwrap"), TRANSFORM("Transformation"),
++    FOLLOW_TRACK("Follow Track"), CAMERA_SOLVER("Camera Solver"), OBJECT_SOLVER("Object Solver"), TRANSFORM_CACHE("Transform Cache");
++    val needsTarget get() = ordinal > MAINTAIN_VOLUME.ordinal || this == COPY_LOCATION || this == COPY_ROTATION || this == COPY_SCALE ||
+         this == COPY_TRANSFORMS || this == CHILD_OF || this == STRETCH_TO ||
+         this == TRACK_TO || this == DAMPED_TRACK || this == LIMIT_DISTANCE || this == FLOOR || this == LOCKED_TRACK
+ }
+ 
+ /** Object constraint, applied to the world matrix after parenting (Blender order: top to bottom). */
+ class Constraint(var type: ConType) {
++    var settings16=org.json.JSONObject()
++    fun value16(key:String,default:Float=0f)=settings16.optDouble(key,default.toDouble()).toFloat()
+     var name = type.label
+     var enabled = true
+     var influence = 1f
+@@ -25,10 +30,10 @@
+     var trackAxis = 5; var upAxis = 1
+     var min = Vec3(-1f, -1f, -1f); var max = Vec3(1f, 1f, 1f)
+     var useMinX = false; var useMinY = false; var useMinZ = false; var useMaxX = false; var useMaxY = false; var useMaxZ = false
+-    fun copy() = Constraint(type).also { c -> c.name = name; c.enabled = enabled; c.influence = influence; c.target = target; c.useX = useX; c.useY = useY; c.useZ = useZ
++    fun copy() = Constraint(type).also { c -> c.settings16=org.json.JSONObject(settings16.toString()); c.name = name; c.enabled = enabled; c.influence = influence; c.target = target; c.useX = useX; c.useY = useY; c.useZ = useZ
+         c.offset = offset; c.trackAxis = trackAxis; c.upAxis = upAxis; c.min = min; c.max = max
+         c.useMinX = useMinX; c.useMinY = useMinY; c.useMinZ = useMinZ; c.useMaxX = useMaxX; c.useMaxY = useMaxY; c.useMaxZ = useMaxZ }
+-    fun signature() = "$type$enabled$influence$target$useX$useY$useZ$offset$trackAxis$upAxis$min$max$useMinX$useMinY$useMinZ$useMaxX$useMaxY$useMaxZ"
++    fun signature() = "$type$enabled$influence$target$useX$useY$useZ$offset$trackAxis$upAxis$min$max$useMinX$useMinY$useMinZ$useMaxX$useMaxY$useMaxZ$settings16"
+ }
+ 
+ object Constraints {
+@@ -54,9 +59,9 @@
+             m = when (c.type) {
+                 ConType.LIMIT_DISTANCE, ConType.FLOOR, ConType.LOCKED_TRACK, ConType.MAINTAIN_VOLUME ->
+                     ObjectTools5.evaluate(m,tw,c,t)
+-                ConType.COPY_LOCATION -> { val tl = Vec3(tw!![12], tw[13], tw[14]); val want = pick(loc, if (c.offset) loc + tl else tl, c.useX, c.useY, c.useZ); compose(lerp(loc, want, t), rot, sc) }
++                ConType.COPY_LOCATION -> { val tl = Vec3(tw!![12], tw[13], tw[14]); val v=Constraint16.invert(c,tl); val want = pick(loc, if (c.offset) loc + v else v, c.useX, c.useY, c.useZ); compose(lerp(loc, want, t), rot, sc) }
+                 ConType.COPY_SCALE -> { val ts = decompose(tw!!).third; val want = pick(sc, if (c.offset) sc.mul(ts) else ts, c.useX, c.useY, c.useZ); compose(loc, rot, lerp(sc, want, t)) }
+-                ConType.COPY_ROTATION -> { val own = M4.eulerFromMatrix(rot); val te = M4.eulerFromMatrix(rotOnly(tw!!)); val want = pick(own, te, c.useX, c.useY, c.useZ)
++                ConType.COPY_ROTATION -> { val own = M4.eulerFromMatrix(rot); val te = Constraint16.invert(c,M4.eulerFromMatrix(rotOnly(tw!!))); val want = pick(own, te, c.useX, c.useY, c.useZ)
+                     compose(loc, M4.rotationEuler(if (t >= 0.999f) want else lerp(own, want, t)), sc) }
+                 ConType.TRACK_TO, ConType.DAMPED_TRACK -> {
+                     val tl = Vec3(tw!![12], tw[13], tw[14]); val dir = (tl - loc); if (dir.length() < 1e-6f) m else {
+@@ -87,7 +92,7 @@
+                 }
+                 ConType.CHILD_OF -> {
+                     // Applies parent target transform (tw * m) blended by influence.
+-                    val pm = M4.mul(tw!!, m)
++                    val pm = M4.mul(Constraint16.parent(c,tw!!), m)
+                     if (t >= 0.999f) pm else {
+                         val (ploc, pe, psc) = decompose(pm)
+                         val oe = M4.eulerFromMatrix(rot)
+@@ -112,6 +117,7 @@
+                         compose(loc, nr, lerp(sc, targetSc, t))
+                     }
+                 }
++                else -> m
+             }
+         }
+         return m
+diff -urN before16/app/src/main/java/com/bms/studio/core/ProjectIO.kt current/app/src/main/java/com/bms/studio/core/ProjectIO.kt
+--- before16/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-28 16:53:36.617174159 +0000
++++ current/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-28 23:17:27.945590642 +0000
+@@ -462,10 +462,10 @@
+         for (b in a.bones) if (b.parent >= a.bones.size) b.parent = -1
+         a.activeBone = j.optInt("active", -1).coerceIn(-1, a.bones.size - 1); a.display = j.optInt("display").coerceIn(0,4); a.inFront=j.optBoolean("inFront",true); a.showNames = j.optBoolean("showNames"); return a }
+     fun conToJson(c: Constraint): JSONObject = JSONObject().put("type", c.type.name).put("name", c.name).put("enabled", c.enabled).put("influence", c.influence.toDouble()).put("target", c.target)
+-        .put("use", JSONArray().put(c.useX).put(c.useY).put(c.useZ)).put("offset", c.offset).put("track", c.trackAxis).put("up", c.upAxis).put("min", v3(c.min)).put("max", v3(c.max))
++        .put("settings16",c.settings16).put("use", JSONArray().put(c.useX).put(c.useY).put(c.useZ)).put("offset", c.offset).put("track", c.trackAxis).put("up", c.upAxis).put("min", v3(c.min)).put("max", v3(c.max))
+         .put("lim", JSONArray().put(c.useMinX).put(c.useMinY).put(c.useMinZ).put(c.useMaxX).put(c.useMaxY).put(c.useMaxZ))
+     fun conFromJson(j: JSONObject): Constraint? { val t = try { ConType.valueOf(j.getString("type")) } catch (_: Exception) { return null }
+-        return Constraint(t).also { c -> c.name = j.optString("name", t.label); c.enabled = j.optBoolean("enabled", true); c.influence = j.optDouble("influence", 1.0).toFloat(); c.target = j.optLong("target")
++        return Constraint(t).also { c -> c.settings16=j.optJSONObject("settings16")?:JSONObject(); c.name = j.optString("name", t.label); c.enabled = j.optBoolean("enabled", true); c.influence = j.optDouble("influence", 1.0).toFloat(); c.target = j.optLong("target")
+             j.optJSONArray("use")?.let { c.useX = it.optBoolean(0, true); c.useY = it.optBoolean(1, true); c.useZ = it.optBoolean(2, true) }
+             c.offset = j.optBoolean("offset"); c.trackAxis = j.optInt("track", 5); c.upAxis = j.optInt("up", 1); c.min = rv3(j.optJSONArray("min"), c.min); c.max = rv3(j.optJSONArray("max"), c.max)
+             j.optJSONArray("lim")?.let { l -> c.useMinX = l.optBoolean(0); c.useMinY = l.optBoolean(1); c.useMinZ = l.optBoolean(2); c.useMaxX = l.optBoolean(3); c.useMaxY = l.optBoolean(4); c.useMaxZ = l.optBoolean(5) } } }
+diff -urN before16/app/src/main/java/com/bms/studio/core/Scene.kt current/app/src/main/java/com/bms/studio/core/Scene.kt
+--- before16/app/src/main/java/com/bms/studio/core/Scene.kt	2026-12-28 16:15:41.303201218 +0000
++++ current/app/src/main/java/com/bms/studio/core/Scene.kt	2026-12-28 23:17:27.945983049 +0000
+@@ -303,7 +303,7 @@
+         val p = parentSpace(o,depth)
+         val w = if (p == null) o.localMatrix() else M4.mul(p, o.localMatrix())
+         if (o.constraints.isEmpty() || depth >= 32) return w
+-        return Constraints.apply(w, o.constraints, o.id) { tid -> byId(tid)?.let { worldMatrix(it, depth + 8) } }
++        return Constraint16.evaluate(this,o,w,o.constraints,p,depth)
+     }
+     /** World matrix without constraints (used by transform tools to keep the editable local values). */
+     fun worldMatrixNoConstraints(o: SceneObject, depth: Int = 0): FloatArray {
+diff -urN before16/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before16/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-28 16:55:00.653692250 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-28 23:19:26.950947330 +0000
+@@ -3854,11 +3854,109 @@
+         }
+     }
+ 
++    private fun constraintFields16(box:LinearLayout,c:Constraint){
++        val opts=c.settings16
++        val target=ed.scene.byId(c.target)
++        val xyz=listOf("X","Y","Z")
++        val axes=xyz+listOf("-X","-Y","-Z")
++        val channels=listOf("Location","Rotation","Scale")
++        fun field(k:String,title:String,d:Float=0f,lo:Float=-1e6f,hi:Float=1e6f){
++            num(box,title,{c.value16(k,d)},{opts.put(k,it.toDouble())},.05f,lo,hi,factory=d)
++        }
++        fun flag(k:String,title:String,d:Float=0f){
++            check(box,title,{c.value16(k,d)>0f}){opts.put(k,if(it)1 else 0)}
++        }
++        fun menu(k:String,title:String,items:List<String>,d:Int=0){
++            choice(box,title,items,{opts.optInt(k,d)}){opts.put(k,it)}
++        }
++        fun inverse(){
++            if(target!=null)button(box,"Set Inverse"){
++                ed.pushUndo("Set Inverse")
++                Constraint16.setInverse(c,ed.scene.worldMatrix(target))
++                builtKey="";ed.changed("scene")
++            }
++            button(box,"Clear Inverse"){ed.pushUndo("Clear Inverse");opts.remove("inverse");builtKey="";ed.changed("scene")}
++        }
++        if(c.type.needsTarget){
++            menu("targetLocal","Target Space",listOf("World","Local"))
++            if(c.type!=ConType.ARMATURE)target?.armature?.let{arm->
++                val names=listOf("")+arm.bones.map{it.name}
++                choice(box,"Bone",listOf("None")+names.drop(1),{names.indexOf(opts.optString("bone","")).coerceAtLeast(0)}){opts.put("bone",names[it])}
++            }
++        }
++        menu("ownerLocal","Owner Space",listOf("World","Local"))
++        when(c.type){
++            ConType.COPY_LOCATION,ConType.COPY_ROTATION->for(i in 0..2)flag("invert$i","Invert "+xyz[i])
++            ConType.CHILD_OF->{
++                for(i in 0..8)check(box,channels[i/3]+" "+xyz[i%3],{c.value16("ch$i",1f)>0}){
++                    opts.put("channels",true);opts.put("ch$i",if(it)1 else 0)
++                }
++                inverse()
++            }
++            ConType.FOLLOW_PATH,ConType.CLAMP_TO->{
++                if(target?.curve==null)label(box,"Choose a curve target.")
++                if(c.type==ConType.CLAMP_TO){
++                    flag("auto","Automatic Main Axis",1f)
++                    menu("axis","Main Axis",xyz)
++                    check(box,"Cyclic",{c.offset}){c.offset=it}
++                }else{
++                    flag("fixed","Fixed Position")
++                    field("factor","Offset Factor",0f,0f,1f)
++                    field("start","Start Frame",1f)
++                    field("duration","Frames",100f,1f)
++                    field("offset","Offset")
++                    flag("follow","Follow Curve")
++                    choice(box,"Forward Axis",axes,{c.trackAxis}){c.trackAxis=it;if(it%3==c.upAxis)c.upAxis=(it+1)%3}
++                    choice(box,"Up Axis",xyz,{c.upAxis}){if(it!=c.trackAxis%3)c.upAxis=it}
++                }
++            }
++            ConType.SHRINKWRAP->{
++                if(target?.baseMesh()==null)label(box,"Choose a mesh target.")
++                menu("method","Wrap Method",listOf("Nearest Surface Point","Project","Nearest Vertex","Target Normal Project"))
++                menu("mode","Snap Mode",listOf("On Surface","Inside","Outside","Outside Surface","Above Surface"))
++                field("distance","Distance")
++                choice(box,"Project Axis",axes,{c.trackAxis}){c.trackAxis=it}
++                field("limit","Project Limit",0f,0f)
++                check(box,"Project Opposite",{c.offset}){c.offset=it}
++            }
++            ConType.PIVOT->for(i in 0..2)field("pivot$i","Offset "+xyz[i])
++            ConType.ARMATURE->{
++                label(box,"Choose an armature and assign bone weights.")
++                target?.armature?.bones?.forEach{field("weight:"+it.name,it.name,0f,0f,1f)}
++            }
++            ConType.TRANSFORM->{
++                menu("from","Map From",channels)
++                flag("extend","Extrapolate")
++                for(i in 0..2){field("min$i",xyz[i]+" Min");field("max$i",xyz[i]+" Max",1f)}
++                menu("to","Map To",channels)
++                for(i in 0..2){
++                    menu("axis$i",xyz[i]+" Source",xyz,i)
++                    field("lo$i",xyz[i]+" Output Min")
++                    field("hi$i",xyz[i]+" Output Max",1f)
++                }
++                check(box,"Add / Multiply",{c.offset}){c.offset=it}
++            }
++            ConType.ACTION->{
++                label(box,"Sample the target's transform F-Curves.")
++                menu("from","Channel",channels);menu("axis","Axis",xyz)
++                field("min","Min");field("max","Max",1f)
++                field("start","Action Start",1f);field("end","Action End",250f)
++                check(box,"Replace Transform",{c.offset}){c.offset=it}
++            }
++            ConType.FOLLOW_TRACK,ConType.OBJECT_SOLVER,ConType.CAMERA_SOLVER,ConType.TRANSFORM_CACHE->{
++                label(box,"BMS • Use a baked object track. No movie clip solve.")
++                field("speed","Time Scale",1f);field("offset","Frame Offset")
++                if(c.type==ConType.FOLLOW_TRACK)check(box,"Offset",{c.offset}){c.offset=it}
++                if(c.type==ConType.OBJECT_SOLVER)inverse()
++            }
++            else->Unit
++        }
++    }
++
+     private fun buildConstraints(a: SceneObject?) {
+         if (a == null) { label(content, "No active object"); return }
+         val add = TextView(context).apply { text = "+ Add Object Constraint  ▾"; setTextColor(T.TEXT); textSize = 12f; background = T.round(T.BTN, 4f); setPadding(T.dp(8), T.dp(6), T.dp(8), T.dp(6)) }
+-        add.setOnClickListener { Menus.show(add, ConType.values().map { t -> MI(t.label) { ed.addConstraint(t, a); builtKey = ""; refresh() } } +
+-            listOf(MI.SEP, MI("Follow Path / Shrinkwrap", status = "Not Working"))) }
++        add.setOnClickListener { Menus.show(add, ConType.values().map { t -> MI(t.label) { ed.addConstraint(t, a); builtKey = ""; refresh() } }) }
+         content.addView(add, LayoutParams(-1, -2).apply { bottomMargin = T.dp(6) })
+         if (a.constraints.isEmpty()) { label(content, "No constraints. They are evaluated top to bottom after parenting. For bone IK use the Bone tab."); return }
+         val axes = listOf("X", "Y", "Z", "-X", "-Y", "-Z")
+@@ -3874,16 +3972,14 @@
+                 MI("Move Up", enabled = i > 0) { ed.pushUndo("Move Constraint"); a.constraints.add(i - 1, a.constraints.removeAt(i)); builtKey = ""; refresh(); ed.changed("scene") },
+                 MI("Move Down", enabled = i < a.constraints.size - 1) { ed.pushUndo("Move Constraint"); a.constraints.add(i + 1, a.constraints.removeAt(i)); builtKey = ""; refresh(); ed.changed("scene") },
+                 MI("Duplicate") { ed.pushUndo("Duplicate Constraint"); a.constraints.add(i + 1, c.copy()); builtKey = ""; refresh(); ed.changed("scene") },
+-                MI("Apply (bake into transform)") { ed.pushUndo("Apply Constraint"); val w = ed.scene.worldMatrix(a); a.constraints.remove(c)
+-                    val par = if (a.parentId != 0L) ed.scene.objects.firstOrNull { it.id == a.parentId } else null
+-                    val local = if (par != null) M4.mul(M4.invert(ed.scene.worldMatrix(par)) ?: M4.identity(), w) else w
+-                    val (l, r, sc) = Constraints.decompose(local); a.location = l; a.rotation = r; a.scale = sc; builtKey = ""; refresh(); ed.changed("scene") },
++                MI("Apply (bake into transform)") { ed.pushUndo("Apply Constraint"); Constraint16.bake(ed.scene,a,i); builtKey = ""; refresh(); ed.changed("scene") },
+                 MI("Delete", "X") { ed.pushUndo("Delete Constraint"); a.constraints.remove(c); builtKey = ""; refresh(); ed.changed("scene") })) }
+             hdr.addView(more); box.addView(hdr)
+             if (c.type.needsTarget) { val ts = ed.scene.objects.filter { it.id != a.id }
+-                choice(box, "Target", listOf("(none)") + ts.map { it.name }, { (ts.indexOfFirst { it.id == c.target } + 1).coerceAtLeast(0) }) { c.target = if (it == 0) 0L else ts[it - 1].id }
++                choice(box, "Target", listOf("(none)") + ts.map { it.name }, { (ts.indexOfFirst { it.id == c.target } + 1).coerceAtLeast(0) }) { c.target = if (it == 0) 0L else ts[it - 1].id;c.settings16.remove("bone");c.settings16.remove("inverse") }
+                 if (c.target == 0L) label(box, "Needs a target object — has no effect until set.", 0xFFE06060.toInt()) }
+-            when (c.type) {
++            constraintFields16(box,c)
++            if(c.type.ordinal<=ConType.MAINTAIN_VOLUME.ordinal)when (c.type) {
+                 ConType.COPY_LOCATION, ConType.COPY_ROTATION, ConType.COPY_SCALE -> {
+                     check(box, "X", { c.useX }) { c.useX = it }; check(box, "Y", { c.useY }) { c.useY = it }; check(box, "Z", { c.useZ }) { c.useZ = it }
+                     if (c.type != ConType.COPY_ROTATION) check(box, "Offset", { c.offset }) { c.offset = it } }
+diff -urN before16/app/src/test/java/com/bms/studio/core/Phase16Test.kt current/app/src/test/java/com/bms/studio/core/Phase16Test.kt
+--- before16/app/src/test/java/com/bms/studio/core/Phase16Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Phase16Test.kt	2026-12-28 23:20:08.210816230 +0000
+@@ -0,0 +1,76 @@
++package com.bms.studio.core
++import org.junit.Assert.*
++import org.junit.Test
++
++class Phase16Test {
++    private val scene=Scene()
++    private val a=SceneObject(101L,"Owner",ObjectType.EMPTY)
++    private val b=SceneObject(102L,"Target",ObjectType.MESH)
++    init {scene.objects.add(a);scene.objects.add(b)}
++    private fun add(type:ConType)=Constraint(type).also{it.target=b.id;a.constraints.add(it)}
++    private fun reference(row:Int){
++        val ref=javaClass.getResourceAsStream("/phase16.txt")!!.bufferedReader().use{it.readLines()[row]}.split(" ")
++        val actual=scene.worldLocation(a)
++        for(i in 0..2)assertEquals("Row $row axis $i",ref[i].toFloat(),actual[i],.001f)
++        a.constraints.clear()
++    }
++    @Test fun blenderCopyAndInverse(){
++        a.location=Vec3(1f,2f,3f)
++        b.location=Vec3(4f,5f,6f)
++        add(ConType.COPY_LOCATION).apply{settings16.put("invert0",1);useZ=false;influence=.5f}
++        reference(0)
++        val c=add(ConType.CHILD_OF)
++        Constraint16.setInverse(c,scene.worldMatrix(b))
++        reference(1)
++    }
++    @Test fun surface(){
++        b.mesh=Mesh.cube()
++        a.location=Vec3(0f,0f,3f)
++        add(ConType.SHRINKWRAP).settings16.put("distance",.25)
++        reference(2)
++    }
++    @Test fun paths(){
++        b.type=ObjectType.CURVE
++        b.curve=CurveGen.pathPrimitive()
++        add(ConType.FOLLOW_PATH).settings16.put("factor",.75).put("fixed",1)
++        reference(3)
++        a.location=Vec3(3f,2f,0f)
++        add(ConType.CLAMP_TO)
++        assertEquals(2f,scene.worldLocation(a).x,.001f)
++    }
++    @Test fun mappingAndPersistence(){
++        b.location=Vec3(.25f,0f,0f)
++        val c=add(ConType.TRANSFORM)
++        c.settings16.put("hi1",8).put("axis1",0)
++        val copy=c.copy()
++        copy.settings16.put("hi1",3)
++        a.constraints[0]=ProjectIO.conFromJson(ProjectIO.conToJson(c))!!
++        assertEquals(2f,scene.worldLocation(a).y,.001f)
++    }
++    @Test fun applyOnlyOne(){
++        b.location=Vec3.X
++        repeat(2){add(ConType.COPY_LOCATION).offset=true}
++        Constraint16.bake(scene,a,0)
++        assertEquals(1,a.constraints.size)
++        assertEquals(2f,scene.worldLocation(a).x,.001f)
++    }
++    @Test fun localAndMute(){
++        val p=SceneObject(103L,"Parent",ObjectType.EMPTY)
++        scene.objects.add(p);p.location=Vec3.X*4f
++        b.parentId=p.id;b.location=Vec3.X
++        val c=add(ConType.COPY_LOCATION)
++        c.settings16.put("targetLocal",1)
++        assertEquals(1f,scene.worldLocation(a).x,.001f)
++        c.enabled=false
++        assertEquals(0f,scene.worldLocation(a).x,.001f)
++    }
++    @Test fun sampledTracks(){
++        Anim.fromLegacy(b,mapOf(1 to b.transformArray(),11 to b.transformArray().also{it[0]=10f}))
++        scene.frame=6
++        for(t in listOf(ConType.FOLLOW_TRACK,ConType.TRANSFORM_CACHE,ConType.CAMERA_SOLVER,ConType.OBJECT_SOLVER)){
++            add(t)
++            assertEquals(t.name,5f,scene.worldLocation(a).x,.001f)
++            a.constraints.clear()
++        }
++    }
++}
+diff -urN before16/app/src/test/resources/phase16.txt current/app/src/test/resources/phase16.txt
+--- before16/app/src/test/resources/phase16.txt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/resources/phase16.txt	2026-12-28 23:20:08.209658579 +0000
+@@ -0,0 +1,4 @@
++-1.5 3.5 3
++1 2 3
++0 0 1.25
++1 0 0
+diff -urN before16/docs/Properties-Phase16.md current/docs/Properties-Phase16.md
+--- before16/docs/Properties-Phase16.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase16.md	2026-12-28 23:20:08.212057191 +0000
+@@ -0,0 +1,7 @@
++# BMS 1.87.24 • Object Constraints
++
++Select an object, open Properties → Constraints and add a constraint. Pick another object as the target. For Follow Path choose a curve, enable Fixed Position and adjust Offset Factor. For Shrinkwrap choose a mesh. Child Of can store and clear an inverse. Apply evaluates just the selected constraint. Stack order matters.
++
++Reference: blender/blender v4.3.0 scripts/startup/bl_ui/properties_constraint.py. CI generates bpy translation fixtures for Copy Location, Child Of, Shrinkwrap and Follow Path. Other tests cover stack application, serialization, local space, path clamping and sampled animation. This is not a device test.
++
++Mobile differences: World and Local spaces, Euler rotations and TRS decomposition. Shear, reflections and custom spaces are not fully represented. Follow Path samples the first spline. Shrinkwrap reads base geometry. Armature weights use one rig. Action samples the target object's transform curves. Follow Track, Camera Solver, Object Solver and Transform Cache consume existing BMS object transforms or baked animation. They do not solve footage or import Blender movie clips or Alembic transform streams. Best results with unparented tracks. Pivot uses a target and offset.
+diff -urN before16/tools/compare_phase16.py current/tools/compare_phase16.py
+--- before16/tools/compare_phase16.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/compare_phase16.py	2026-12-28 23:20:08.204440778 +0000
+@@ -0,0 +1,51 @@
++from pathlib import Path
++import bpy
++assert bpy.app.version[:2]==(4,3)
++bpy.ops.wm.read_factory_settings(use_empty=True)
++def empty(name):
++    obj=bpy.data.objects.new(name,None)
++    bpy.context.scene.collection.objects.link(obj)
++    return obj
++o=empty("Owner")
++target=empty("Target")
++out=[]
++def record():
++    bpy.context.view_layer.update()
++    out.append(" ".join(str(round(x,5)) for x in o.matrix_world.translation))
++    o.constraints.clear()
++o.location=(1,2,3)
++target.location=(4,5,6)
++c=o.constraints.new("COPY_LOCATION")
++c.target=target
++c.invert_x=True
++c.use_z=False
++c.influence=.5
++record()
++c=o.constraints.new("CHILD_OF")
++c.target=target
++c.inverse_matrix=target.matrix_basis.inverted()
++record()
++o.location=(0,0,3)
++bpy.ops.mesh.primitive_cube_add(size=2)
++c=o.constraints.new("SHRINKWRAP")
++c.target=bpy.context.object
++c.shrinkwrap_type='NEAREST_SURFACE'
++c.distance=.25
++record()
++curve=bpy.data.curves.new("Line","CURVE")
++curve.dimensions="3D"
++curve.use_path=True
++sp=curve.splines.new("POLY")
++sp.points.add(1)
++sp.points[0].co=(-2,0,0,1)
++sp.points[1].co=(2,0,0,1)
++path=bpy.data.objects.new("Path",curve)
++bpy.context.scene.collection.objects.link(path)
++o.location=(0,0,0)
++c=o.constraints.new("FOLLOW_PATH")
++c.target=path
++c.use_fixed_location=True
++c.offset_factor=.75
++record()
++print("Blender 4.3 object constraints",out)
++Path("app/src/test/resources/phase16.txt").write_text("\n".join(out))
