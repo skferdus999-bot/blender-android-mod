@@ -1,0 +1,1179 @@
+diff -urN before21/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before21/.github/workflows/viewport.yml	2026-12-29 00:06:37.622518613 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 00:29:38.879004363 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase20-1.87.26
++          name: BMS-Properties-Phase21-1.87.27
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before21/app/build.gradle.kts current/app/build.gradle.kts
+--- before21/app/build.gradle.kts	2026-12-29 00:06:37.619552417 +0000
++++ current/app/build.gradle.kts	2026-12-29 00:29:38.876886945 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 183
+-        versionName = "1.87.26-properties-phase20"
++        versionCode = 184
++        versionName = "1.87.27-properties-phase21"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before21/app/src/main/java/com/bms/studio/MainActivity.kt current/app/src/main/java/com/bms/studio/MainActivity.kt
+--- before21/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-28 16:55:00.655925623 +0000
++++ current/app/src/main/java/com/bms/studio/MainActivity.kt	2026-12-29 00:39:46.359522795 +0000
+@@ -83,7 +83,7 @@
+         Workspace("Modeling", Shading.SOLID, null, false, null),
+         Workspace("Sculpting", Shading.SOLID, null, false, "Sculpt Mode: 32 brushes, masks, mesh filters, voxel remesh. Dynamic topology and saved sculpt levels."),
+         Workspace("UV Editing", Shading.SOLID, null, false, null),
+-        Workspace("Texture Paint", Shading.MATERIAL, null, false, "Texture painting on images: Not Working. Vertex Paint works (mode menu)."),
++        Workspace("Texture Paint", Shading.MATERIAL, "Texture", false, null),
+         Workspace("Shading", Shading.MATERIAL, "Material", false, "Shader nodes compile to a real-time GLSL preview (not Cycles/EEVEE)."),
+         Workspace("Animation", Shading.SOLID, null, true, "Dope Sheet + Graph Editor (tap the Graph button). F-Curves with Bezier/Linear/Constant keys. Property drivers available. NLA unavailable."),
+         Workspace("Rigging", Shading.SOLID, "Data", false, null),
+@@ -707,12 +707,12 @@
+         val ce = ed.curveEdit
+         val pm = ed.paint
+         val am = ed.arm
+-        val mode = TextView(this).apply { text = when { fontBar!=null || em.active || ce.active || am.mode == ArmEdit.M.EDIT -> "▣ Edit Mode ▾"; am.mode == ArmEdit.M.POSE -> "▣ Pose Mode ▾"; pm.mode == PaintKind.WEIGHT -> "▣ Weight Paint ▾"; pm.mode == PaintKind.SCULPT -> "▣ Sculpt Mode ▾"; pm.mode == PaintKind.VERTEX -> "▣ Vertex Paint ▾"; else -> "▣ Object Mode ▾" }; textSize = 11.5f * T.uiScale; setTextColor(T.TEXT); background = T.round(0xFF3D3D3D.toInt(), 4f, 0xFF4A4A4A.toInt()); setPadding(T.dp(8), T.dp(3), T.dp(8), T.dp(3)) }
++        val mode = TextView(this).apply { text = when { fontBar!=null || em.active || ce.active || am.mode == ArmEdit.M.EDIT -> "▣ Edit Mode ▾"; am.mode == ArmEdit.M.POSE -> "▣ Pose Mode ▾"; pm.mode == PaintKind.WEIGHT -> "▣ Weight Paint ▾"; pm.mode == PaintKind.SCULPT -> "▣ Sculpt Mode ▾"; pm.mode == PaintKind.TEXTURE -> "▣ Texture Paint ▾"; pm.mode == PaintKind.VERTEX -> "▣ Vertex Paint ▾"; else -> "▣ Object Mode ▾" }; textSize = 11.5f * T.uiScale; setTextColor(T.TEXT); background = T.round(0xFF3D3D3D.toInt(), 4f, 0xFF4A4A4A.toInt()); setPadding(T.dp(8), T.dp(3), T.dp(8), T.dp(3)) }
+         mode.setOnClickListener { Menus.show(mode, listOf(MI("Object Mode", checked = fontBar==null && !em.active && !ce.active && !pm.active && !am.active) { closeFont(); em.exit(); ce.exit(); pm.exit(); am.exit() }, MI("Edit Mode", "Tab", checked = fontBar!=null || em.active || ce.active || am.mode == ArmEdit.M.EDIT, enabled = ed.scene.active?.type.let { it == ObjectType.MESH || it == ObjectType.CURVE || it == ObjectType.TEXT || it == ObjectType.ARMATURE }) { pm.exit(); if (am.mode == ArmEdit.M.POSE) am.exit(); toggleEdit() },
+             MI("Sculpt Mode", checked = pm.mode == PaintKind.SCULPT, enabled = ed.scene.active?.type == ObjectType.MESH) { pm.enter(PaintKind.SCULPT)?.let { toast(it) } },
+             MI("Vertex Paint", "V", checked = pm.mode == PaintKind.VERTEX, enabled = ed.scene.active?.type == ObjectType.MESH) { pm.enter(PaintKind.VERTEX)?.let { toast(it) } },
+             MI("Weight Paint", checked = pm.mode == PaintKind.WEIGHT, enabled = ed.scene.active?.type == ObjectType.MESH) { pm.enter(PaintKind.WEIGHT)?.let { toast(it) } },
+-            MI("Texture Paint", status = "Not Working"),
++            MI("Texture Paint",checked=pm.mode==PaintKind.TEXTURE,enabled=ed.scene.active?.mesh!=null){pm.enter(PaintKind.TEXTURE)?.let{toast(it)};props.current="Texture";showProps(true)},
+             MI("Pose Mode", "Ctrl Tab", checked = am.mode == ArmEdit.M.POSE, enabled = ed.scene.active?.type == ObjectType.ARMATURE) { if (am.mode == ArmEdit.M.POSE) am.exit() else am.enter(ArmEdit.M.POSE) })) }
+         left.addView(mode)
+         left.addView(TextView(this).apply{
+@@ -731,7 +731,7 @@
+             left.addView(headerBtn("Vertex") { vertexMenu() }); left.addView(headerBtn("Edge") { edgeMenu() }); left.addView(headerBtn("Face") { faceMenu() }); left.addView(headerBtn("UV") { uvMenu() })
+         } else if (pm.active) {
+             left.addView(headerBtn("View") { viewMenu() })
+-            if (pm.mode == PaintKind.SCULPT) left.addView(headerBtn("Sculpt") { sculptMenu() }) else if (pm.mode == PaintKind.WEIGHT) left.addView(headerBtn("Weights") { weightMenu() }) else left.addView(headerBtn("Paint") { paintMenu() })
++            if (pm.mode == PaintKind.SCULPT) left.addView(headerBtn("Sculpt") { sculptMenu() }) else if (pm.mode == PaintKind.WEIGHT) left.addView(headerBtn("Weights") { weightMenu() }) else if(pm.mode==PaintKind.TEXTURE)left.addView(headerBtn("Brush Texture"){listOf(MI("Brush Settings"){props.current="Texture";showProps(true)},MI("Undo"){ed.doUndo()},MI("Redo"){ed.doRedo()})}) else left.addView(headerBtn("Paint") { paintMenu() })
+             fun small(t: String, on: Boolean = false, click: (TextView) -> Unit) = TextView(this).apply { text = t; textSize = 11f * T.uiScale; setTextColor(T.TEXT)
+                 background = T.round(if (on) T.BLUE else 0xFF3D3D3D.toInt(), 4f); setPadding(T.dp(7), T.dp(3), T.dp(7), T.dp(3)); setOnClickListener { click(this) } }
+             val lp = { LinearLayout.LayoutParams(-2, -2).apply { leftMargin = T.dp(4) } }
+@@ -740,7 +740,7 @@
+                 left.addView(small(pm.brush.label+" ▾"){v->Menus.show(v,brushSettings(pm.brush))},lp())
+                 left.addView(small("Alpha · "+BrushPattern.names[pm.sculpt.pattern.kind],pm.sculpt.pattern.kind!=0){v->Menus.show(v,brushShelf.textureMenu())},lp())
+             }
+-            if (pm.mode == PaintKind.VERTEX || (pm.mode==PaintKind.SCULPT && pm.brush==Brush.PAINT)) left.addView(View(this).apply { background = T.round(android.graphics.Color.rgb((pm.color[0] * 255).toInt(), (pm.color[1] * 255).toInt(), (pm.color[2] * 255).toInt()), 3f, 0xFF707070.toInt())
++            if (pm.mode == PaintKind.TEXTURE || pm.mode == PaintKind.VERTEX || (pm.mode==PaintKind.SCULPT && pm.brush==Brush.PAINT)) left.addView(View(this).apply { background = T.round(android.graphics.Color.rgb((pm.color[0] * 255).toInt(), (pm.color[1] * 255).toInt(), (pm.color[2] * 255).toInt()), 3f, 0xFF707070.toInt())
+                 setOnClickListener { Dialogs.color(this@MainActivity, "Brush Color", pm.color) { pm.color = it; buildHeader() } } }, LinearLayout.LayoutParams(T.dp(30), T.dp(18)).apply { leftMargin = T.dp(6) })
+             left.addView(small("Radius ${pm.radiusPx.toInt()} px") { Dialogs.number(this, "Radius (px)", pm.radiusPx, true) { pm.radiusPx = it.coerceIn(2f, 500f); buildHeader() } }, lp())
+             val strV = when (pm.mode) { PaintKind.SCULPT -> pm.strength; PaintKind.WEIGHT -> pm.wpStrength; else -> pm.vpStrength }
+@@ -752,7 +752,7 @@
+             }
+             left.addView(small("Strength ${fmt(strV, 2)}") { Dialogs.number(this, "Strength", strV, false) { v -> when (pm.mode) { PaintKind.SCULPT -> pm.strength = v.coerceIn(0f, 1f); PaintKind.WEIGHT -> pm.wpStrength = v.coerceIn(0f, 1f); else -> pm.vpStrength = v.coerceIn(0f, 1f) }; buildHeader() } }, lp())
+             if (pm.mode == PaintKind.SCULPT) left.addView(small(if (pm.invert) "− Subtract" else "+ Add", pm.invert) { pm.invert = !pm.invert; buildHeader() }, lp())
+-            for ((i, ax) in listOf("X", "Y", "Z").withIndex()) left.addView(small(ax, pm.sym[i]) { pm.sym[i] = !pm.sym[i]; buildHeader() }, lp())
++            if(pm.mode!=PaintKind.TEXTURE)for ((i, ax) in listOf("X", "Y", "Z").withIndex()) left.addView(small(ax, pm.sym[i]) { pm.sym[i] = !pm.sym[i]; buildHeader() }, lp())
+         } else if (am.active) {
+             left.addView(headerBtn("View") { viewMenu() }); left.addView(headerBtn("Select") { armSelectMenu() })
+             if (am.mode == ArmEdit.M.EDIT) left.addView(headerBtn("Armature") { armatureMenu() }) else left.addView(headerBtn("Pose") { poseMenu() })
+@@ -2141,7 +2141,7 @@
+         if(mode==0){
+             if (name in listOf("Modeling","UV Editing") && !em.active && ed.scene.active?.mesh!=null) em.enter()
+             if (name=="Layout" && em.active)em.exit()
+-            if(name=="Sculpting" && ed.scene.active?.mesh!=null)ed.paint.enter(PaintKind.SCULPT) else if(ed.paint.active)ed.paint.exit()
++            if(name=="Texture Paint" && ed.scene.active?.mesh!=null)ed.paint.enter(PaintKind.TEXTURE)?.let{toast(it)} else if(name=="Sculpting" && ed.scene.active?.mesh!=null)ed.paint.enter(PaintKind.SCULPT) else if(ed.paint.active)ed.paint.exit()
+         }else{
+             if(ed.paint.active)ed.paint.exit()
+             if(em.active)em.exit()
+@@ -2160,6 +2160,7 @@
+         val st = wsState[name]
+         if (st != null) { ed.shading = st.first; showProps(st.second); timeline.setExpanded(st.third) }
+         else { ed.shading = w.shading; if (w.props != null) { props.current = w.props; showProps(true) } else showProps(false); timeline.setExpanded(w.timeline) }
++        if(name=="Texture Paint"){props.current="Texture";ed.shading=Shading.MATERIAL;showProps(true)}
+         if (name == "Rigging") {
+             props.openRigging()
+             showProps(true)
+diff -urN before21/app/src/main/java/com/bms/studio/PaintMode.kt current/app/src/main/java/com/bms/studio/PaintMode.kt
+--- before21/app/src/main/java/com/bms/studio/PaintMode.kt	2026-12-28 11:38:14.901023398 +0000
++++ current/app/src/main/java/com/bms/studio/PaintMode.kt	2026-12-29 00:27:36.029537911 +0000
+@@ -4,10 +4,94 @@
+ import com.bms.studio.viewport.ViewCamera
+ import kotlin.math.*
+ 
+-enum class PaintKind { NONE, SCULPT, VERTEX, WEIGHT }
++enum class PaintKind { NONE, SCULPT, VERTEX, WEIGHT, TEXTURE }
+ 
+ /** Sculpt Mode and Vertex Paint Mode: brush settings and stroke handling on the active mesh. */
+ class PaintMode(private val ed: Editor) {
++    val texture21=Brush21()
++    var selected21=0
++    private var action21:TexturePaint21?=null
++    private var target21:ImageData?=null
++    private var sx21=0f
++    private var sy21=0f
++    private var upload21=0L
++    fun canvas21(o:SceneObject)=PaintImage21.targets(o).let{nodes->
++        nodes.firstOrNull{it.id==selected21}?:nodes.firstOrNull{it.str!="BMS_NORMAL_LINEAR"}?:nodes.firstOrNull()
++    }
++    fun create21(o:SceneObject,size:Int,channel:Int):String?{
++        if(o.mesh==null || o.mesh!!.faces.isEmpty())return "Select a mesh with faces"
++        return try{
++            ed.pushUndo("New Paint Canvas")
++            val image=PaintImage21.create(o,size,channel)
++            selected21=PaintImage21.targets(o).first{it.image==image.id}.id
++            ed.changed("scene");null
++        }catch(e:Exception){e.message?:"Cannot create canvas"}
++    }
++    private fun prepare21(o:SceneObject):String?{
++        val m=o.mesh?:return "Select a mesh"
++        if(m.faces.isEmpty())return "Select a mesh with faces"
++        if(canvas21(o)==null){
++            val t=o.material?.tree
++            val p=Material19.surface(t)
++            if(t!=null && (p==null || t.linkTo(p.id,0)!=null))return "Choose a flat UV image or create a canvas in Texture"
++            create21(o,if(ed.quality==Quality.LOW)512 else 1024,0)?.let{return it}
++        }
++        if(!m.hasUV()){ed.pushUndo("Smart UV Project");UVOps.smartProject(m);m.touch();o.invalidateEval()}
++        o.material?.useNodes=true
++        ed.shading=Shading.MATERIAL
++        return null
++    }
++    private fun start21(cam:ViewCamera,o:SceneObject,m:Mesh,x:Float,y:Float):Boolean{
++        val n=canvas21(o)?:return false
++        val img=ImageLib.get(n.image)?:return false
++        val pix=ImageLib.pixels(n.image)?:return false
++        val mapping=PaintImage21.transform(o.material!!.tree!!,n)?:return false
++        if(!m.hasUV())return false
++        val session=TexturePaint21(pix,m,o.activeMat,M4.mul(cam.vp,ed.scene.worldMatrix(o)),cam.width,cam.height,texture21,mapping,n.opt("ext"))
++        if(!session.onSurface(x,y))return false
++        if(texture21.tool==6){
++            session.sample(x,y)?.let{value->color=FloatArray(3){((value ushr (16-8*it)) and 255)/255f}}
++            ed.changed("toolPanel");ed.changed("ui");return true
++        }
++        target21=img;action21=session
++        sx21=x;sy21=y;upload21=0
++        move21(x,y,true)
++        return true
++    }
++    private fun move21(x:Float,y:Float,first:Boolean=false){
++        cursor=floatArrayOf(x,y)
++        val action=action21?:return
++        if(!first && texture21.tool==4)return
++        val distance=hypot(x-sx21,y-sy21)
++        val r=cursorRadius.coerceAtLeast(1f)
++        val step=max(1f,texture21.spacing*r*2)
++        if(!first && distance<step)return
++        val count=ceil(distance/step).toInt().coerceIn(1,64)
++        val strength21=vpStrength*(if(pressureStrength)pressure else 1f)
++        for(i in 1..count)action.dab(sx21+(x-sx21)*i/count,sy21+(y-sy21)*i/count,r,color,vpBlend,strength21)
++        sx21=x;sy21=y
++        val now=System.nanoTime()
++        if(action.changed && now-upload21>66000000L){
++            val img=target21?:return
++            img.live21=ImageLib.Pixels(action.pixels.w,action.pixels.h,action.result.clone())
++            img.version++;upload21=now
++        }
++    }
++    fun finish21(cancel:Boolean){
++        val session=action21?:return
++        action21=null
++        val img=target21?:return
++        target21=null
++        try{
++            if(!cancel && session.changed && ImageLib.get(img.id)===img){
++                session.pad()
++                val bytes=PaintImage21.png(session.pixels.w,session.pixels.h,session.result)
++                ed.undo.pushPaint(img)
++                img.width=session.pixels.w;img.height=session.pixels.h;img.bytes=bytes
++            }
++        }finally{img.live21=null;img.version++}
++        if(!cancel && session.changed)ed.changed("scene")
++    }
+     var mode = PaintKind.NONE; private set
+     var obj: SceneObject? = null; private set
+     val active get() = mode != PaintKind.NONE && obj != null
+@@ -45,7 +129,7 @@
+     /** Show the sculpt mask as dark overlay (Blender: Overlay > Mask). */
+     var pressure=1f
+         set(value){field=if(value.isFinite())value.coerceIn(0f,1f) else 0f}
+-    val cursorRadius get()=radiusPx*(if(mode==PaintKind.SCULPT && pressureSize)pressure.coerceAtLeast(.05f) else 1f)
++    val cursorRadius get()=radiusPx*(if((mode==PaintKind.SCULPT || mode==PaintKind.TEXTURE) && pressureSize)pressure.coerceAtLeast(.05f) else 1f)
+     var pressureSize=false
+     var pressureStrength=false
+     var region=0
+@@ -280,7 +364,7 @@
+     val sculpting get()=stroke!=null && mode==PaintKind.SCULPT
+     val heavyStroke get()=sculpting && (stroke?.m?.verts?.size?:0)>=12000
+     internal fun activeStroke(mesh:Mesh)=stroke?.takeIf{it.m===mesh && it.picker!=null}
+-    fun stopForHistory(){stroke=null;cancelRegion();dropCaches()}
++    fun stopForHistory(){finish21(true);stroke=null;cancelRegion();dropCaches()}
+     fun dropCaches(){
+         visibleSource=null;surface=null;mMesh=null;mKey="";dispMesh=null
+         SculptStroke.releasePickCache()
+@@ -299,7 +383,9 @@
+     fun enter(k: PaintKind): String? {
+         val o = ed.scene.active ?: return "No active object"
+         if (o.type != ObjectType.MESH || o.mesh == null) return "Active object must be a mesh"
++        finish21(false)
+         ed.edit.exit(); ed.curveEdit.exit()
++        if(k==PaintKind.TEXTURE)prepare21(o)?.let{return it}
+         if (k == PaintKind.VERTEX && !o.mesh!!.hasVcol()) { ed.pushUndo("Add Color Attribute"); VertexPaint.ensure(o.mesh!!) }
+         if (k == PaintKind.WEIGHT && o.mesh!!.groups.isEmpty()) { ed.pushUndo("Add Vertex Group"); WeightPaint.ensureGroup(o.mesh!!) }
+         ed.arm.exit()
+@@ -308,7 +394,7 @@
+         if(obj!==o || k!=PaintKind.SCULPT){dynamicTopology=false;pivot=null;cancelRegion()}
+         mode = k; obj = o; ed.changed("mode"); ed.changed("scene"); return null
+     }
+-    fun exit() { dropCaches();pivot=null;visibleSource=null;surface=null;cancelRegion(); if (mode == PaintKind.NONE) return; if (mode == PaintKind.WEIGHT) ed.solidColor = prevSolidColor; dispMesh = null; mode = PaintKind.NONE; obj = null; stroke = null; cursor = null; ed.changed("mode") }
++    fun exit() { finish21(false);dropCaches();pivot=null;visibleSource=null;surface=null;cancelRegion(); if (mode == PaintKind.NONE) return; if (mode == PaintKind.WEIGHT) ed.solidColor = prevSolidColor; dispMesh = null; mode = PaintKind.NONE; obj = null; stroke = null; cursor = null; ed.changed("mode") }
+     /** Called when the scene changes underneath (undo, delete). */
+     fun validate() { val o = obj ?: return; val n = ed.scene.objects.firstOrNull { it.id == o.id }
+         if (n == null || n.mesh == null || n.type != ObjectType.MESH) exit() else if (n !== o || stroke?.m !== n.mesh) { obj = n; stroke = null } }
+@@ -329,6 +415,7 @@
+     /** Returns true if the stroke started on the mesh. */
+     fun begin(cam: ViewCamera, x: Float, y: Float): Boolean {
+         val o = obj ?: return false; val m = o.mesh ?: return false
++        if(mode==PaintKind.TEXTURE)return start21(cam,o,m,x,y)
+         if(mode==PaintKind.SCULPT && region>0){ if(!polygon){path.clear();path.add(x to y)};return true }
+         filteredX=x;filteredY=y
+         sculpt.pigment=color
+@@ -364,6 +451,7 @@
+         strokeChanged(o); return true
+     }
+     fun move(cam: ViewCamera, x: Float, y: Float) {
++        if(mode==PaintKind.TEXTURE){move21(x,y);return}
+         if(mode==PaintKind.SCULPT && region==0 && sculpt.stabilize>0f){
+             val alpha=1f-sculpt.stabilize.coerceIn(0f,.92f)
+             filteredX+=(x-filteredX)*alpha;filteredY+=(y-filteredY)*alpha
+@@ -453,6 +541,7 @@
+         return null
+     }
+     fun end() {
++        if(mode==PaintKind.TEXTURE){finish21(false);return}
+         val st=stroke
+         val o=obj
+         if(dynamicTopology && st!=null && SculptGestures.hidden(st.m)==null && st.brush==Brush.SIMPLIFY && o!=null && o.mesh===st.m && o.sculptLevels==null) {
+diff -urN before21/app/src/main/java/com/bms/studio/core/ImageLib.kt current/app/src/main/java/com/bms/studio/core/ImageLib.kt
+--- before21/app/src/main/java/com/bms/studio/core/ImageLib.kt	2026-12-28 11:38:14.889738148 +0000
++++ current/app/src/main/java/com/bms/studio/core/ImageLib.kt	2026-12-29 00:26:29.105095333 +0000
+@@ -1,9 +1,10 @@
+ package com.bms.studio.core
+ 
+ /** Image data block (packed in the project file as the original PNG/JPEG bytes). */
+-class ImageData(val id: Long, var name: String, var width: Int, var height: Int, var bytes: ByteArray) { var version = 0 }
++class ImageData(val id: Long, var name: String, var width: Int, var height: Int, var bytes: ByteArray) { @Volatile var version = 0; @Volatile var live21:Pixels21?=null }
+ 
+ /** Project-level image library (like bpy.data.images). */
++typealias Pixels21=ImageLib.Pixels
+ object ImageLib {
+     val images = LinkedHashMap<Long, ImageData>()
+     private var nextId = 1L
+diff -urN before21/app/src/main/java/com/bms/studio/core/PaintImage21.kt current/app/src/main/java/com/bms/studio/core/PaintImage21.kt
+--- before21/app/src/main/java/com/bms/studio/core/PaintImage21.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/PaintImage21.kt	2026-12-29 00:26:29.094375686 +0000
+@@ -0,0 +1,86 @@
++package com.bms.studio.core
++
++import java.io.ByteArrayOutputStream
++import java.io.DataOutputStream
++import java.util.zip.CRC32
++import java.util.zip.Deflater
++import java.util.zip.DeflaterOutputStream
++
++object PaintImage21 {
++    fun png(w:Int,h:Int,pixels:IntArray):ByteArray{
++        require(w>0 && h>0 && w.toLong()*h==pixels.size.toLong())
++        val result=ByteArrayOutputStream()
++        val out=DataOutputStream(result)
++        fun chunk(name:String,bytes:ByteArray){
++            val tag=name.toByteArray(Charsets.US_ASCII)
++            val crc=CRC32()
++            crc.update(tag);crc.update(bytes)
++            out.writeInt(bytes.size);out.write(tag);out.write(bytes);out.writeInt(crc.value.toInt())
++        }
++        out.writeInt(0x89504e47.toInt());out.writeInt(0x0d0a1a0a)
++        val header=ByteArrayOutputStream()
++        DataOutputStream(header).apply{writeInt(w);writeInt(h);write(byteArrayOf(8,6,0,0,0))}
++        chunk("IHDR",header.toByteArray())
++        val data=ByteArrayOutputStream()
++        val def=Deflater(Deflater.BEST_SPEED)
++        try{
++            DeflaterOutputStream(data,def,16384).use{stream->
++                val row=ByteArray(w*4+1)
++                row[0]=1
++                for(y in 0 until h){
++                    var prev=0
++                    for(x in 0 until w){
++                        val c=pixels[y*w+x]
++                        for(k in 0..3){
++                            val shift=(2-k and 3)*8
++                            row[x*4+k+1]=((c ushr shift)-(prev ushr shift)).toByte()
++                        }
++                        prev=c
++                    }
++                    stream.write(row)
++                }
++            }
++        }finally{def.end()}
++        chunk("IDAT",data.toByteArray());chunk("IEND",byteArrayOf())
++        return result.toByteArray()
++    }
++    fun targets(o:SceneObject):List<SNode>{
++        val t=o.material?.tree?:return emptyList()
++        val out=t.output()?:return emptyList()
++        return t.nodes.filter{it.kind==NodeKind.IMAGE && it.image!=0L && it.opt("projection")==0 && t.dependsOn(out.id,it.id) && transform(t,it)!=null}
++    }
++    fun transform(t:NodeTree,n:SNode):FloatArray?{
++        var node=n
++        var result=M4.identity()
++        val visited=hashSetOf<Int>()
++        while(visited.add(node.id)){
++            val link=t.linkTo(node.id,0)?:return if(node===n)result else null
++            node=t.node(link.from)?:return null
++            if(node.kind==NodeKind.TEXCOORD)return if(link.fromOut==2)result else null
++            if(node.kind!=NodeKind.MAPPING)return null
++            if((1..3).any{t.linkTo(node.id,it)!=null})return null
++            fun v(i:Int)=node.input(i).let{Vec3(it[0],it[1],it[2])}
++            result=M4.mul(result,M4.trs(v(1),v(2),v(3)))
++        }
++        return null
++    }
++    fun create(o:SceneObject,size:Int,channel:Int=0):ImageData{
++        require(size in 16..2048 && channel in Texture20.channels)
++        val mesh=requireNotNull(o.mesh)
++        val m=o.material?.copy()?:Material("Paint")
++        val color=if(channel==0)m.baseColor else if(channel==2)FloatArray(3){m.roughness} else FloatArray(3){0f}
++        var value=0xff000000.toInt()
++        for(k in 0..2){
++            val x=color[k].coerceIn(0f,1f)
++            val a=if(channel!=0)x else if(x<.0031308f)12.92f*x else 1.055f*Math.pow(x.toDouble(),1.0/2.4).toFloat()-.055f
++            value=value or ((a*255+.5f).toInt().coerceIn(0,255) shl (16-8*k))
++        }
++        val img=ImageLib.add("Paint "+o.name,size,size,png(size,size,IntArray(size*size){value}))
++        try{
++            Texture20.attach(m,NodeKind.IMAGE,channel,img.id)
++            if(!mesh.hasUV()){UVOps.smartProject(mesh);mesh.touch();o.invalidateEval()}
++            o.material=m
++        }catch(e:Exception){ImageLib.images.remove(img.id);throw e}
++        return img
++    }
++}
+diff -urN before21/app/src/main/java/com/bms/studio/core/ProjectIO.kt current/app/src/main/java/com/bms/studio/core/ProjectIO.kt
+--- before21/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-28 23:39:39.927130371 +0000
++++ current/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 00:26:29.105835996 +0000
+@@ -577,7 +577,7 @@
+  */
+ class UndoStack(private val limit: Int = 48, var maxChars: Long = 24_000_000L) {
+     // Deflate large snapshots in chunks. Preserve exact UTF-16 code units including lone surrogates.
+-    private class Frame(var first:String, text:String,val sculpt:SculptFrame?=null){
++    private class Frame(var first:String, text:String,val sculpt:SculptFrame?=null,val image:ImageUndo21?=null){
+         private val length = text.length
+         private val raw:String?
+         private val packed:ByteArray?
+@@ -598,7 +598,7 @@
+                 }finally{def.end()}
+                 if(out.size()<text.length)out.toByteArray() else null
+             }
+-            raw=if(bytes==null)text else null;packed=bytes;cost=sculpt?.cost?:bytes?.size?:text.length
++            raw=if(bytes==null)text else null;packed=bytes;cost=image?.data?.size?:sculpt?.cost?:bytes?.size?:text.length
+         }
+         fun restore(): String {
+             raw?.let { return it }
+@@ -652,21 +652,29 @@
+         val frame=Frame("Sculpt "+brush.label,"",SculptFrame.capture(o,brush))
+         redo.clear();undo.add(frame);enforce(undo)
+     }
++    fun pushPaint(img:ImageData){
++        redo.clear();undo.add(Frame("Texture Paint","",image=ImageUndo21(img.id,img.bytes)));enforce(undo)
++    }
+     fun jumpScene(steps:Int,current:Scene):Scene?{
+         val from=if(steps>0)undo else redo
+         val to=if(steps>0)redo else undo
+         val n=kotlin.math.abs(steps)
+         if(n !in 1..from.size)return null
+-        if(from.takeLast(n).none{it.sculpt!=null})
++        if(from.takeLast(n).none{it.sculpt!=null || it.image!=null})
+             return jump(steps,{ProjectIO.projectToString(current)},ProjectIO::projectFromString)
+         var scene=current
+         val reverse=ArrayList<Frame>(n)
++        val imageRollback=ArrayList<ImageUndo21>()
+         val rollback=ArrayList<Pair<Scene,SculptFrame>>()
+         try {
+             for(i in 0 until n){
+                 val f=from[from.lastIndex-i]
+                 val delta=f.sculpt
+-                if(delta==null){
++                if(f.image!=null){
++                    val back=f.image.exchange()
++                    imageRollback.add(back)
++                    reverse.add(Frame(f.first,"",image=back))
++                }else if(delta==null){
+                     reverse.add(Frame(f.first,ProjectIO.projectToString(scene)))
+                     scene=ProjectIO.projectFromString(f.restore())
+                 }else{
+@@ -676,6 +684,7 @@
+                 }
+             }
+         }catch(e:Exception){
++            for(img in imageRollback.asReversed())img.exchange()
+             for((target,frame) in rollback.asReversed())frame.exchange(target)
+             throw e
+         }
+diff -urN before21/app/src/main/java/com/bms/studio/core/TexturePaint21.kt current/app/src/main/java/com/bms/studio/core/TexturePaint21.kt
+--- before21/app/src/main/java/com/bms/studio/core/TexturePaint21.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/main/java/com/bms/studio/core/TexturePaint21.kt	2026-12-29 00:27:36.028592476 +0000
+@@ -0,0 +1,295 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package com.bms.studio.core
++
++import kotlin.math.*
++
++class Brush21 {
++    var tool=0
++    var mode=0
++    var angle=0f
++    var rake=false
++    var random=0f
++    var size=1f
++    var spacing=.18f
++    var hardness=.5f
++    var strength=1f
++    var invert=false
++    var stamp=0L
++    var mask=0L
++    var pattern=0
++    var clone=0L
++    var dx=0f
++    var dy=0f
++    var stencilX=.5f
++    var stencilY=.5f
++    var stencilWidth=.5f
++    var stencilHeight=.5f
++    var occlude=true
++    var backface=true
++    var alphaLock=false
++    var accumulate=false
++    var bleed=2
++    companion object{
++        val tools=listOf("Draw","Soften","Smear","Clone","Fill Face","Erase Alpha","Sample Color")
++        val modes=listOf("View Plane","Tiled","Stencil","Random")
++    }
++}
++
++class ImageUndo21(val id:Long,val data:ByteArray){
++    fun exchange():ImageUndo21{
++        val img=requireNotNull(ImageLib.get(id)){"Missing painted image"}
++        val reverse=ImageUndo21(id,img.bytes)
++        img.bytes=data;img.live21=null;img.version++
++        return reverse
++    }
++}
++
++/** Perspective-correct projection into per-corner UVs. Depth is tested on the active base mesh. */
++class TexturePaint21(val pixels:ImageLib.Pixels,private val mesh:Mesh,private val slot:Int,
++    matrix:FloatArray,private val width:Int,private val height:Int,val settings:Brush21,
++    private val mapping:FloatArray=M4.identity(),private val extension:Int=0){
++    private val w=pixels.w
++    private val h=pixels.h
++    private val source=pixels.argb
++    val result=source.clone()
++    private val covered=ByteArray(source.size)
++    private val stamp=ImageLib.pixels(settings.stamp)
++    private val mask=ImageLib.pixels(settings.mask)
++    private val clone=ImageLib.pixels(settings.clone)
++    private val triangles=mesh.triangles()
++    private val faces=mesh.triangleFaces()
++    private val screen=Array(mesh.verts.size){i->
++        val p=mesh.verts[i]
++        fun row(k:Int)=matrix[k]*p.x+matrix[k+4]*p.y+matrix[k+8]*p.z+matrix[k+12]
++        val z=row(3)
++        if(z<=1e-6f)null else floatArrayOf((row(0)/z+1)*width*.5f,(1-row(1)/z)*height*.5f,row(2)/z,z)
++    }
++    private val grid=HashMap<Long,MutableList<Int>>()
++    private val big=ArrayList<Int>()
++    private fun key(x:Int,y:Int)=(x.toLong() shl 32) xor (y.toLong() and 0xffffffffL)
++    init{
++        require(mesh.hasUV() && width>0 && height>0)
++        for(t in faces.indices){
++            val a=screen[triangles[t*3]]?:continue
++            val b=screen[triangles[t*3+1]]?:continue
++            val c=screen[triangles[t*3+2]]?:continue
++            val x0=(minOf(a[0],b[0],c[0]).toInt()/64).coerceAtLeast(0)
++            val x1=(maxOf(a[0],b[0],c[0]).toInt()/64).coerceAtMost(width/64)
++            val y0=(minOf(a[1],b[1],c[1]).toInt()/64).coerceAtLeast(0)
++            val y1=(maxOf(a[1],b[1],c[1]).toInt()/64).coerceAtMost(height/64)
++            if(x1<x0 || y1<y0)continue
++            if((x1-x0+1)*(y1-y0+1)>64)big.add(t)
++            else for(y in y0..y1)for(x in x0..x1)grid.getOrPut(key(x,y)){ArrayList()}.add(t)
++        }
++    }
++    private inner class Tri(val t:Int){
++        val face=faces[t]
++        val a=screen[triangles[3*t]]!!
++        val b=screen[triangles[3*t+1]]!!
++        val c=screen[triangles[3*t+2]]!!
++        val det=(b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1])
++        fun u(x:Float,y:Float)=((x-a[0])*(c[1]-a[1])-(y-a[1])*(c[0]-a[0]))/det
++        fun v(x:Float,y:Float)=((y-a[1])*(b[0]-a[0])-(x-a[0])*(b[1]-a[1]))/det
++        fun depth(u:Float,v:Float)=a[2]+u*(b[2]-a[2])+v*(c[2]-a[2])
++        fun uv(i:Int):Vec3{
++            val j=mesh.faces[face].indexOf(triangles[t*3+i])*2
++            val uv=mesh.uv!![face]
++            return M4.transformPoint(mapping,Vec3(uv[j],uv[j+1],0f))
++        }
++        fun tex(x:Float,y:Float):Vec3?{
++            val p=u(x,y);val q=v(x,y)
++            val i=(1-p-q)/a[3];val j=p/b[3];val k=q/c[3]
++            if(i+j+k<1e-9f)return null
++            return (uv(0)*i+uv(1)*j+uv(2)*k)/(i+j+k)
++        }
++    }
++    private fun candidates(x:Float,y:Float,r:Float):List<Tri>{
++        val ids=LinkedHashSet<Int>()
++        ids.addAll(big)
++        for(j in max(0,(y-r).toInt()/64)..min(height/64,(y+r).toInt()/64))
++            for(i in max(0,(x-r).toInt()/64)..min(width/64,(x+r).toInt()/64))grid[key(i,j)]?.let{ids.addAll(it)}
++        return ids.map{Tri(it)}.filter{abs(it.det)>1e-6f}
++    }
++    private fun hit(x:Float,y:Float):Tri?{
++        var best=Float.MAX_VALUE
++        var pick:Tri?=null
++        for(t in candidates(x,y,0f)){
++            val u=t.u(x,y);val v=t.v(x,y)
++            if(u<0 || v<0 || u+v>1)continue
++            val z=t.depth(u,v)
++            if(z in -1f..1f && z<best){best=z;pick=t}
++        }
++        return pick?.takeIf{mesh.matOf(it.face)==slot && (!settings.backface || it.det<0)}
++    }
++    fun onSurface(x:Float,y:Float)=hit(x,y)!=null
++    fun sample(x:Float,y:Float):Int?{
++        val p=hit(x,y)?.tex(x,y)?:return null
++        val i=index(floor(p.x*w).toInt(),floor(p.y*h).toInt())
++        return result.getOrNull(i)
++    }
++    private fun index(x:Int,y:Int):Int{
++        val ix=Texture20.index(x,w,extension);val iy=Texture20.index(y,h,extension)
++        return if(ix<0 || iy<0)-1 else (h-1-iy)*w+ix
++    }
++    private fun read(image:ImageLib.Pixels,u:Float,v:Float):Int{
++        val x=floor(u*image.w).toInt().coerceIn(0,image.w-1)
++        val y=floor(v*image.h).toInt().coerceIn(0,image.h-1)
++        return image.argb[y*image.w+x]
++    }
++    private fun ch(c:Int,k:Int)=((c ushr (16-8*k)) and 255)/255f
++    private fun alpha(c:Int)=(c ushr 24)/255f
++    private var lastX=Float.NaN
++    private var lastY=0f
++    private val rng=java.util.Random(21)
++    var changed=false;private set
++    fun dab(x:Float,y:Float,radius:Float,color:FloatArray,blend:PaintBlend,amount:Float){
++        val s=settings
++        val fill=s.tool==4
++        val center=hit(x,y)
++        if(fill && center==null)return
++        val r=radius.coerceIn(1f,500f)
++        val list=if(fill)faces.indices.filter{faces[it]==center!!.face && (0..2).all{k->screen[triangles[it*3+k]]!=null}}.map{Tri(it)}
++            else candidates(x,y,r)
++        val left=floor(x-r).toInt();val top=floor(y-r).toInt()
++        val side=ceil(2*r).toInt()+2
++        val depth=if(s.occlude && !fill)FloatArray(side*side){Float.MAX_VALUE} else null
++        if(depth!=null)for(t in list){
++            val x0=max(left,minOf(t.a[0],t.b[0],t.c[0]).toInt())
++            val x1=min(left+side-1,maxOf(t.a[0],t.b[0],t.c[0]).toInt())
++            val y0=max(top,minOf(t.a[1],t.b[1],t.c[1]).toInt())
++            val y1=min(top+side-1,maxOf(t.a[1],t.b[1],t.c[1]).toInt())
++            for(j in y0..y1)for(i in x0..x1){
++                val u=t.u(i+.5f,j+.5f);val v=t.v(i+.5f,j+.5f)
++                if(u<0 || v<0 || u+v>1)continue
++                val k=(j-top)*side+i-left
++                depth[k]=min(depth[k],t.depth(u,v))
++            }
++        }
++        val dx=if(lastX.isFinite())x-lastX else 0f
++        val dy=if(lastX.isFinite())y-lastY else 0f
++        lastX=x;lastY=y
++        val a=(s.angle+(rng.nextFloat()*2-1)*s.random)*.017453293f+if(s.rake)atan2(dy,dx) else 0f
++        val cs=cos(a);val sn=sin(a)
++        val ru=if(s.mode==3)rng.nextFloat() else 0f
++        val rv=if(s.mode==3)rng.nextFloat() else 0f
++        val pattern=BrushPattern(kind=s.pattern,tiled=true)
++        val smear=if(s.tool==2)result.clone() else source
++        for(t in list){
++            if(mesh.matOf(t.face)!=slot || (s.backface && t.det>=0))continue
++            val p=t.uv(0);val q=t.uv(1);val z=t.uv(2)
++            val e=q-p;val f=z-p
++            val det=e.x*f.y-e.y*f.x
++            if(abs(det)<1e-12f)continue
++            var u0=minOf(p.x,q.x,z.x);var u1=maxOf(p.x,q.x,z.x)
++            var v0=minOf(p.y,q.y,z.y);var v1=maxOf(p.y,q.y,z.y)
++            if(!fill){
++                val corners=listOfNotNull(t.tex(x-r,y-r),t.tex(x+r,y-r),t.tex(x-r,y+r),t.tex(x+r,y+r))
++                if(corners.size==4){
++                    u0=max(u0,corners.minOf{it.x});u1=min(u1,corners.maxOf{it.x})
++                    v0=max(v0,corners.minOf{it.y});v1=min(v1,corners.maxOf{it.y})
++                }
++            }
++            if(u0>u1 || v0>v1 || (u1-u0)*(v1-v0)>16f || max(u1-u0,v1-v0)>32f)continue
++            for(j in floor(v0*h).toInt()..floor(v1*h).toInt())for(i in floor(u0*w).toInt()..floor(u1*w).toInt()){
++                val du=(i+.5f)/w-p.x;val dv=(j+.5f)/h-p.y
++                val u=(du*f.y-dv*f.x)/det;val v=(dv*e.x-du*e.y)/det
++                if(u<0 || v<0 || u+v>1)continue
++                val wa=(1-u-v)*t.a[3];val wb=u*t.b[3];val wc=v*t.c[3]
++                val total=wa+wb+wc
++                val sx=(wa*t.a[0]+wb*t.b[0]+wc*t.c[0])/total
++                val sy=(wa*t.a[1]+wb*t.b[1]+wc*t.c[1])/total
++                val bx=(sx-x)/r;val by=(sy-y)/r
++                val d=if(fill)0f else sqrt(bx*bx+by*by)
++                if(d>1f)continue
++                if(depth!=null){
++                    val k=(floor(sy).toInt()-top)*side+floor(sx).toInt()-left
++                    val dep=depth.getOrNull(k)?:continue
++                    val actual=t.depth(t.u(floor(sx)+.5f,floor(sy)+.5f),t.v(floor(sx)+.5f,floor(sy)+.5f))
++                    if(actual>dep+1e-6f)continue
++                }
++                val idx=index(i,j)
++                if(idx<0)continue
++                val fall=if(d<=s.hardness)1f else (1f-d)/max(.00001f,1f-s.hardness)
++                var opacity=amount*fall*fall*(3f-2f*fall)
++                val tx=when(s.mode){1->sx/r;2->(sx/width-s.stencilX)*2/s.stencilWidth;else->bx}
++                val ty=when(s.mode){1->sy/r;2->(sy/height-s.stencilY)*2/s.stencilHeight;else->by}
++                var tu=.5f+(cs*tx+sn*ty)*.5f/s.size+ru
++                var tv=.5f+(cs*ty-sn*tx)*.5f/s.size+rv
++                if(s.mode==2 && (tu !in 0f..1f || tv !in 0f..1f))continue
++                tu-=floor(tu);tv-=floor(tv)
++                val tex=stamp?.let{read(it,tu,tv)}
++                if(tex!=null)opacity*=alpha(tex)
++                var factor=pattern.value(tu*2-1,tv*2-1)
++                if(mask!=null){
++                    val mc=read(mask,tu,tv)
++                    factor*=alpha(mc)*(.2126f*ch(mc,0)+.7152f*ch(mc,1)+.0722f*ch(mc,2))
++                }
++                opacity*=1f-s.strength+s.strength*(if(s.invert)1f-factor else factor)
++                val level=(opacity.coerceIn(0f,1f)*255).roundToInt()
++                if(level==0 || (!s.accumulate && s.tool!=2 && level<=(covered[idx].toInt() and 255)))continue
++                val old=if(s.accumulate || s.tool==2)result[idx] else source[idx]
++                val sample=when(s.tool){
++                    2->{val prev=t.tex(sx-dx,sy-dy)?:continue;smear.getOrNull(index(floor(prev.x*w).toInt(),floor(prev.y*h).toInt()))?:continue}
++                    3->{val src=clone?:continue;read(src,(idx%w+.5f)/w+s.dx,(idx/w+.5f)/h+s.dy)}
++                    else->null
++                }
++                val a0=alpha(old)
++                val a1=when{ s.alphaLock->a0;s.tool==5->a0*(1-opacity);else->a0+(1-a0)*opacity}
++                var pixel=(a1.coerceIn(0f,1f)*255).roundToInt() shl 24
++                for(k in 0..2){
++                    val base=ch(old,k)
++                    val target=when{
++                        sample!=null->ch(sample,k)
++                        s.tool==5->base
++                        s.tool==1->{
++                            var sum=0f
++                            for(jj in -1..1)for(ii in -1..1)sum+=ch(source.getOrNull(index(i+ii,j+jj))?:old,k)
++                            sum/9
++                        }
++                        else->color[k]*(if(tex!=null)ch(tex,k) else 1f)
++                    }
++                    val value=VertexPaint.blend(if(s.tool==0 || fill)blend else PaintBlend.MIX,base,target,opacity)
++                    pixel=pixel or ((value.coerceIn(0f,1f)*255).roundToInt() shl (16-8*k))
++                }
++                if(pixel!=result[idx]){changed=true;result[idx]=pixel}
++                covered[idx]=level.toByte()
++            }
++        }
++    }
++    /** Extend changed edge texels only into empty atlas space. */
++    fun pad(){
++        if(!changed || settings.bleed<=0 || settings.tool==5)return
++        val used=BooleanArray(w*h)
++        for(t in faces.indices){
++            val tri=triangles
++            val face=faces[t]
++            val points=Array(3){k->
++                val j=mesh.faces[face].indexOf(tri[t*3+k])*2
++                val uv=mesh.uv!![face]
++                val p=M4.transformPoint(mapping,Vec3(uv[j],uv[j+1],0f))
++                Vec3(p.x*w,p.y*h,0f)
++            }
++            val a=points[0];val b=points[1]-a;val c=points[2]-a
++            val det=b.x*c.y-c.x*b.y
++            if(abs(det)<1e-7f)continue
++            val x0=floor(points.minOf{it.x}).toInt();val x1=floor(points.maxOf{it.x}).toInt()
++            val y0=floor(points.minOf{it.y}).toInt();val y1=floor(points.maxOf{it.y}).toInt()
++            if(x1.toLong()-x0>2*w || y1.toLong()-y0>2*h)return
++            for(j in y0..y1)for(i in x0..x1){
++                val u=((i+.5f-a.x)*c.y-(j+.5f-a.y)*c.x)/det
++                val v=((j+.5f-a.y)*b.x-(i+.5f-a.x)*b.y)/det
++                if(u>=0 && v>=0 && u+v<=1){val idx=index(i,j);if(idx>=0)used[idx]=true}
++            }
++        }
++        for(pass in 1..settings.bleed.coerceAtMost(8)){
++            for(idx in covered.indices)if(covered[idx].toInt()!=0 && used[idx]){
++                val x=idx%w;val y=idx/w
++                for(j in max(0,y-1)..min(h-1,y+1))for(i in max(0,x-1)..min(w-1,x+1)){
++                    val k=j*w+i
++                    if(!used[k]){result[k]=result[idx];covered[k]=1}
++                }
++            }
++            for(idx in covered.indices)if(covered[idx].toInt()!=0)used[idx]=true
++        }
++    }
++}
+diff -urN before21/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before21/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 00:05:44.875468800 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 00:28:29.134140845 +0000
+@@ -78,8 +78,111 @@
+         ))
+     }
+     var onPbr:((SceneObject,MapRole?)->Unit)?=null
++    private fun paint21(a:SceneObject){
++        if(a.type!=ObjectType.MESH || a!==ed.scene.active)return
++        val pm=ed.paint
++        val s=pm.texture21
++        val active=pm.mode==PaintKind.TEXTURE && pm.obj===a
++        val targets=PaintImage21.targets(a)
++        fun refresh21(){builtKey="";ed.changed("toolPanel");refresh()}
++        fun enter(){pm.enter(PaintKind.TEXTURE)?.let{toast(it)};refresh21()}
++        section("Texture Paint",active){
++            p->
++            if(!active)button(p,"Start Texture Paint"){enter()}
++            else button(p,"Exit Texture Paint"){pm.exit();refresh21()}
++            button(p,"New Paint Canvas…"){
++                val channels=listOf(0,2,1,4,3,6)
++                Dialogs.choice(context,"Channel",channels.map{if(it==6)"Height / Bump" else NodeKind.PRINCIPLED.ins[it].name}){k->
++                    val size=listOf(256,512,1024,2048)
++                    Dialogs.choice(context,"Canvas Size",size.map{"$it × $it"}){idx->
++                        Dialogs.confirm(context,"Create Canvas","Connect a new image to this material slot? The original image stays in Images."){
++                            if(a===ed.scene.active){
++                                val error=pm.create21(a,size[idx],channels[k])
++                                if(error!=null)toast(error) else enter()
++                            }
++                        }
++                    }
++                }
++            }
++            if(!active)return@section
++            if(targets.isEmpty()){label(p,"Choose a flat UV image or create a canvas.");return@section}
++            choice(p,"Canvas",targets.map{(ImageLib.get(it.image)?.name?:"Missing")+" · #"+it.id},
++                {targets.indexOf(pm.canvas21(a)).coerceAtLeast(0)}){pm.selected21=targets[it].id;builtKey=""}
++            pm.canvas21(a)?.let{node->
++                ImageLib.get(node.image)?.let{img->
++                    label(p,"${img.width} × ${img.height} · Active material faces")
++                    button(p,"Save Canvas as PNG…"){
++                        ImageLib.pixels(img.id)?.let{pix->onFile15?.invoke("TexturePaint.png",PaintImage21.png(pix.w,pix.h,pix.argb),{})}
++                    }
++                    button(p,"Make Private Copy"){
++                        ed.pushUndo("Copy Paint Image")
++                        val mat=a.material!!.copy()
++                        mat.tree!!.node(node.id)!!.image=ImageLib.add(img.name,img.width,img.height,img.bytes.clone()).id
++                        mat.tree!!.touch();a.material=mat;builtKey="";ed.changed("scene")
++                    }
++                }
++            }
++            label(p,"Paint edits this packed image wherever it is used. Use a private copy to isolate this slot.")
++            choice(p,"Tool",Brush21.tools,{s.tool}){s.tool=it;builtKey=""}
++            p.addView(ColorRow(context,"Color",{pm.color}){pm.color=it;ed.changed("toolPanel")})
++            choice(p,"Blend",PaintBlend.values().map{it.label},{pm.vpBlend.ordinal}){pm.vpBlend=PaintBlend.values()[it]}
++            num(p,"Radius",{pm.radiusPx},{pm.radiusPx=it},1f,2f,500f,suffix=" px")
++            num(p,"Strength",{pm.vpStrength},{pm.vpStrength=it},.01f,0f,1f)
++            num(p,"Hardness",{s.hardness},{s.hardness=it},.01f,0f,1f)
++            num(p,"Spacing",{s.spacing*100},{s.spacing=it/100},1f,1f,100f,suffix="%")
++            check(p,"Pressure · Radius",{pm.pressureSize}){pm.pressureSize=it}
++            check(p,"Pressure · Strength",{pm.pressureStrength}){pm.pressureStrength=it}
++            check(p,"Accumulate",{s.accumulate}){s.accumulate=it}
++            check(p,"Lock Alpha",{s.alphaLock}){s.alphaLock=it}
++            check(p,"Occlude",{s.occlude}){s.occlude=it}
++            check(p,"Backface Culling",{s.backface}){s.backface=it}
++            num(p,"Seam Bleed",{s.bleed.toFloat()},{s.bleed=it.roundToInt()},1f,0f,8f,isInt=true,suffix=" px")
++            button(p,"Undo Stroke"){ed.doUndo()}
++            button(p,"Redo Stroke"){ed.doRedo()}
++        }
++        if(!active)return
++        section("Brush Texture"){p->
++            fun source(title:String,get:()->Long,set:(Long)->Unit){
++                val images=ImageLib.images.values.toList()
++                choice(p,title,listOf("None")+images.map{it.name},{images.indexOfFirst{it.id==get()}+1}){
++                    set(images.getOrNull(it-1)?.id?:0L);builtKey=""
++                }
++                button(p,"Open "+title+"…"){onPickImage?.invoke{id->if(id!=0L){set(id);refresh21()}}}
++            }
++            source("Stamp",{s.stamp}){s.stamp=it}
++            source("Mask",{s.mask}){s.mask=it}
++            choice(p,"Pattern",BrushPattern.names.take(5),{s.pattern}){s.pattern=it}
++            choice(p,"Mapping",Brush21.modes,{s.mode}){s.mode=it;builtKey=""}
++            num(p,"Scale",{s.size},{s.size=it},.05f,.05f,20f)
++            num(p,"Angle",{s.angle},{s.angle=it},1f,-360f,360f,suffix="°")
++            check(p,"Rake",{s.rake}){s.rake=it}
++            num(p,"Random Angle",{s.random},{s.random=it},1f,0f,180f,suffix="°")
++            num(p,"Mask Strength",{s.strength},{s.strength=it},.01f,0f,1f)
++            check(p,"Invert Mask",{s.invert}){s.invert=it}
++            if(s.mode==2){
++                num(p,"Stencil X",{s.stencilX},{s.stencilX=it},.01f,0f,1f)
++                num(p,"Stencil Y",{s.stencilY},{s.stencilY=it},.01f,0f,1f)
++                num(p,"Width",{s.stencilWidth},{s.stencilWidth=it},.01f,.01f,2f)
++                num(p,"Height",{s.stencilHeight},{s.stencilHeight=it},.01f,.01f,2f)
++                button(p,"Fit Image Aspect"){
++                    ImageLib.get(if(s.stamp!=0L)s.stamp else s.mask)?.let{
++                        s.stencilHeight=(s.stencilWidth*ed.cam.width*it.height.toFloat()/maxOf(1,ed.cam.height)/it.width).coerceIn(.01f,2f)
++                        refresh21()
++                    }
++                }
++                button(p,"Reset Stencil"){s.stencilX=.5f;s.stencilY=.5f;s.stencilWidth=.5f;s.stencilHeight=.5f;s.angle=0f;s.size=1f;refresh21()}
++            }
++            if(s.tool==3){
++                source("Clone Source",{s.clone}){s.clone=it}
++                num(p,"Offset X",{s.dx},{s.dx=it},.01f,-1f,1f)
++                num(p,"Offset Y",{s.dy},{s.dy=it},.01f,-1f,1f)
++            }
++        }
++    }
++
+     private fun textures6(a:SceneObject?){
+         if(a==null || !a.hasGeometry){label(content,"Select a mesh, curve or text object.");return}
++        paint21(a)
+         val m=a.material
+         val t=m?.tree
+         val pr=Material19.surface(t)
+@@ -391,7 +494,7 @@
+             "Data" to listOf("Data", "Bone Collections", "Vertex Groups", "Shape Keys", "UV Maps", "Normals", "Camera", "Focal Length", "DOF", "Light", "Power", "Curve", "Text", "Font", "Extrude", "Bevel", "Armature", "Mesh", "Shade Smooth", "Lens", "Type", "Focal Length", "Ortho Scale", "Sensor Width", "Clip Start", "Clip End", "◆ Keyframe Focal Length", "Depth of Field", "Focus Distance", "F-Stop", "Focus Object", "Light", "Radius / Size", "◆ Keyframe Power", "Spot Size", "Spot Blend", "Area Shape", "Area Size Y", "Sun Angle", "Cast Shadows", "Shape", "Resolution U", "Fill closed splines (2D)", "Geometry", "Extrude", "Bevel Depth", "Bevel Resolution", "Fill Caps", "Text", "Edit Text · Tab", "3D Text Studio…", "Body", "Font", "Family", "Reset Style Fonts", "Paragraph", "Reset Spacing", "Align X", "Align Y", "Character Spacing", "Word Spacing", "Line Spacing", "Offset X", "Offset Y", "Transform", "Size", "Shear", "Text on Curve", "Curve", "Spline", "Reverse Direction", "Path Offset %", "Clear Path", "Deform", "Add Bend", "Add Twist", "Modifiers…", "Convert", "Mesh · Keep Original", "Convert to Mesh…", "Font Style", "Small Caps (whole text)", "Small Caps Scale", "Underline (whole text)", "Underline Position", "Underline Thickness", "Text Box", "Width", "Height", "Overflow", "Fill Mode", "Offset", "Profile Exponent", "Reset Geometry", "Skeleton", "Display As", "In Front", "Show Names", "Bone properties…"),
+             "Bone" to listOf("Bone", "Bone Constraints", "IK / FK", "Roll", "Deform", "IK", "Limits", "Stiffness", "Stretch", "Envelope", "Parent", "Connected"),
+             "Material" to listOf("Material", "Principled BSDF", "Base Color", "Metallic", "Roughness", "IOR", "Transmission", "Emission", "Alpha", "Shader Nodes", "Use Nodes", "Thin Film", "Coat", "Sheen", "Subsurface", "Specular", "Anisotropic", "Preview", "Backface Culling"),
+-            "Texture" to listOf("Texture", "Noise", "Voronoi", "Wave", "Magic", "Brick", "Checker", "Gradient", "Image", "Mapping", "Color Ramp")
++            "Texture" to listOf("Texture", "Texture Paint", "Brush Texture", "Canvas", "Mask", "Stencil", "Noise", "Voronoi", "Wave", "Magic", "Brick", "Checker", "Gradient", "Image", "Mapping", "Color Ramp")
+         )
+         fun matchingTabs(q: String): Set<String> {
+             val trimmed = q.trim()
+@@ -437,7 +540,7 @@
+         }
+         trail.setTextColor(if(pinned)0xFFFFBC69.toInt() else T.TEXT_DIM)
+         val toolKey=if(current=="Tool")"${ed.paint.brush}|${System.identityHashCode(ed.paint.sculpt)}|${ed.paint.vpTool}|${ed.paint.wpMode}|${ed.paint.wpTool}|${ed.selectShape}|${ed.snapElement}|${ed.pivot}|${ed.orientation}" else ""
+-        val key = "${collectionId()}|${ed.scene.useGravity}|${ed.scene.output6.unit}|${ed.scene.output6.controls.radians}|$toolKey|$pinned|${ed.scene.activeId}|${ed.workspace}|${System.identityHashCode(ed.scene)}|${System.identityHashCode(a)}|${ed.activeCollectionId()}|${a?.name}|${ed.scene.output6.hdr.isNotEmpty()}|${ed.scene.output6.environment}|${ed.scene.output6.controls.audioKey}|$current|${a?.id}|${a?.type}|${a?.light?.type}|${ed.tool}|${ed.scene.collections.size}|${ed.scene.objects.size}|${a?.modifiers?.joinToString { it.type.name + it.expanded + it.name + it.show + it.showEdit + it["hair"] }}|${ed.sceneIndex}|${ed.curveEdit.active}|${ed.edit.active}|${a?.activeMat}|${a?.materials?.size}|${a?.material?.let { System.identityHashCode(it) }}|${a?.material?.useNodes}|${ImageLib.images.size}|${a?.constraints?.joinToString { it.type.name + it.target }}|${a?.mesh?.groups?.size}|${a?.mesh?.activeGroup}|${a?.armature?.activeBone}|${a?.armature?.bones?.size}|${ed.arm.mode}|${ed.paint.mode}|${a?.rigidBody?.type}|${a?.rigidBody?.shape}|${a?.rbConstraint?.type}|${a?.field?.type}|${a?.collision != null}|${ed.scene.phys.baked}"
++        val key = "${ed.paint.mode}|${ed.paint.texture21.mode}|${ed.paint.texture21.tool}|${collectionId()}|${ed.scene.useGravity}|${ed.scene.output6.unit}|${ed.scene.output6.controls.radians}|$toolKey|$pinned|${ed.scene.activeId}|${ed.workspace}|${System.identityHashCode(ed.scene)}|${System.identityHashCode(a)}|${ed.activeCollectionId()}|${a?.name}|${ed.scene.output6.hdr.isNotEmpty()}|${ed.scene.output6.environment}|${ed.scene.output6.controls.audioKey}|$current|${a?.id}|${a?.type}|${a?.light?.type}|${ed.tool}|${ed.scene.collections.size}|${ed.scene.objects.size}|${a?.modifiers?.joinToString { it.type.name + it.expanded + it.name + it.show + it.showEdit + it["hair"] }}|${ed.sceneIndex}|${ed.curveEdit.active}|${ed.edit.active}|${a?.activeMat}|${a?.materials?.size}|${a?.material?.let { System.identityHashCode(it) }}|${a?.material?.useNodes}|${ImageLib.images.size}|${a?.constraints?.joinToString { it.type.name + it.target }}|${a?.mesh?.groups?.size}|${a?.mesh?.activeGroup}|${a?.armature?.activeBone}|${a?.armature?.bones?.size}|${ed.arm.mode}|${ed.paint.mode}|${a?.rigidBody?.type}|${a?.rigidBody?.shape}|${a?.rbConstraint?.type}|${a?.field?.type}|${a?.collision != null}|${ed.scene.phys.baked}"
+         if (key != builtKey) { builtKey = key; rebuild() } else {diamonds.forEach{it()};invalidateAll(content)}
+     }
+     private fun invalidateAll(v: View) { v.invalidate(); if (v is ViewGroup) for (i in 0 until v.childCount) invalidateAll(v.getChildAt(i)) }
+@@ -1411,6 +1514,7 @@
+         if(edit)section("Mesh Symmetry",false){p->for(i in 0..2)check(p,"Mirror "+"XYZ"[i],{em.symmetry[i]}){em.symmetry[i]=it}}
+     }
+     private fun paintSettings(){
++        if(ed.paint.mode==PaintKind.TEXTURE){ed.paint.obj?.let{paint21(it)};return}
+         val pm=ed.paint;val st=pm.sculpt;val sculpt=pm.mode==PaintKind.SCULPT;val weight=pm.mode==PaintKind.WEIGHT
+         section(if(sculpt)"Sculpt · "+pm.brush.label else if(weight)"Weight Paint" else "Vertex Paint"){p->
+             if(sculpt){
+diff -urN before21/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt
+--- before21/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-28 23:40:32.740899011 +0000
++++ current/app/src/main/java/com/bms/studio/viewport/GLRenderer.kt	2026-12-29 00:26:29.106709970 +0000
+@@ -477,12 +477,14 @@
+         val img = ImageLib.get(id) ?: return 0
+         activeTextures.add(cacheKey)
+         val maxSize = when (ed.quality) { Quality.LOW -> 1024; Quality.MEDIUM -> 2048; else -> 4096 }
+-        texCache[cacheKey]?.let { if (it[1] == img.version && it[2] == maxSize) return it[0] }
++        val revision21=img.version
++        val live21=img.live21
++        texCache[cacheKey]?.let { if (it[1] == revision21 && it[2] == maxSize) return it[0] }
+         val opt = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+         android.graphics.BitmapFactory.decodeByteArray(img.bytes, 0, img.bytes.size, opt)
+         if(opt.outWidth<=0 || opt.outHeight<=0)return 0
+         val ss=ObjectTools7.sample(opt.outWidth,opt.outHeight,maxSize)
+-        val bmp = android.graphics.BitmapFactory.decodeByteArray(img.bytes, 0, img.bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss }) ?: return 0
++        val bmp = if(live21!=null)android.graphics.Bitmap.createBitmap(live21.argb,live21.w,live21.h,android.graphics.Bitmap.Config.ARGB_8888) else android.graphics.BitmapFactory.decodeByteArray(img.bytes, 0, img.bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss }) ?: return 0
+         try {
+         val t = texCache[cacheKey]?.get(0) ?: IntArray(1).also { glGenTextures(1, it, 0) }[0]
+         glBindTexture(GL_TEXTURE_2D, t)
+@@ -508,7 +510,7 @@
+             glTexSubImage2D(GL_TEXTURE_2D,0,0,y,w,count,GL_RGBA,GL_UNSIGNED_BYTE,bytes)
+         }
+         glGenerateMipmap(GL_TEXTURE_2D)
+-        texCache[cacheKey] = intArrayOf(t, img.version, maxSize); return t
++        texCache[cacheKey] = intArrayOf(t, revision21, maxSize); return t
+         } finally { bmp.recycle() }
+     }
+ 
+diff -urN before21/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt current/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt
+--- before21/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt	2026-12-28 11:38:14.900202409 +0000
++++ current/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt	2026-12-29 00:29:38.895873353 +0000
+@@ -479,6 +479,16 @@
+                     c.drawPath(line,pen)
+                 }
+             }
++            if(ed.paint.mode==PaintKind.TEXTURE && ed.paint.texture21.mode==2){
++                val stencil=ed.paint.texture21
++                val x=width*stencil.stencilX;val y=height*stencil.stencilY
++                val dx=width*stencil.stencilWidth*.5f*stencil.size
++                val dy=height*stencil.stencilHeight*.5f*stencil.size
++                val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeWidth=T.dp(1f).toFloat();color=0xCCFFFFFF.toInt()}
++                c.save();c.translate(x,y);c.scale(dx,dy);c.rotate(stencil.angle)
++                pen.strokeWidth=1f/maxOf(dx,dy,1f)
++                c.drawRect(-1f,-1f,1f,1f,pen);c.restore()
++            }
+             if(outline.isEmpty())ed.paint.cursor?.let { p -> if (ed.paint.active) { val pt = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = T.dp(1.2f)
+                 color = if (ed.paint.invert && ed.paint.mode == com.bms.studio.PaintKind.SCULPT) 0xFF5A9CFF.toInt() else 0xFFFFFFFF.toInt() }
+                 c.drawCircle(p[0], p[1], ed.paint.cursorRadius, pt); pt.alpha = 90; c.drawCircle(p[0], p[1], ed.paint.cursorRadius * 0.5f, pt) } }
+@@ -1737,7 +1747,7 @@
+                     }
+                     ed.boxSelectOnce=false;resetRegion();mode=Mode.NONE;redraw();return true
+                 }
+-                if (mode == Mode.PAINT) { finishSamples(cancel); if(ed.paint.region==0)ed.paint.end() else if(cancel)ed.paint.cancelRegion() else ed.paint.finishRegion(cam,e.x,e.y); mode = Mode.NONE; redraw(); return true }
++                if (mode == Mode.PAINT) { finishSamples(cancel); if(ed.paint.mode==PaintKind.TEXTURE)ed.paint.finish21(cancel) else if(ed.paint.region==0)ed.paint.end() else if(cancel)ed.paint.cancelRegion() else ed.paint.finishRegion(cam,e.x,e.y); mode = Mode.NONE; redraw(); return true }
+                 when (mode) {
+                     Mode.PENDING -> if (!cancel) {
+                         if (navBtn != null) navButtonTap(navBtn!!)
+diff -urN before21/app/src/test/java/com/bms/studio/core/Phase21Test.kt current/app/src/test/java/com/bms/studio/core/Phase21Test.kt
+--- before21/app/src/test/java/com/bms/studio/core/Phase21Test.kt	2026-12-28 11:38:14.962796457 +0000
++++ current/app/src/test/java/com/bms/studio/core/Phase21Test.kt	2026-12-29 00:59:30.645736096 +0000
+@@ -1,102 +1,119 @@
+ package com.bms.studio.core
+-
+ import org.junit.Assert.*
+ import org.junit.Test
+-import com.bms.studio.nativecore.NativeCore
+-import kotlin.math.abs
+ 
+ class Phase21Test {
+-    private fun closed(m:Mesh) {
+-        val half=HashSet<Long>()
+-        fun key(a:Int,b:Int)=(a.toLong() shl 32) or b.toLong()
+-        for(f in m.faces){
+-            assertEquals(f.size,f.distinct().size)
+-            for(i in f.indices){
+-                assertTrue(f[i] in m.verts.indices)
+-                assertTrue(half.add(key(f[i],f[(i+1)%f.size])))
+-            }
++    private fun plane(z:Float=0f)=Mesh().apply{
++        verts.addAll(listOf(Vec3(-1f,-1f,z),Vec3(1f,-1f,z),Vec3(1f,1f,z),Vec3(-1f,1f,z)))
++        faces.add(intArrayOf(0,1,2,3))
++        uv=arrayListOf(floatArrayOf(0f,0f,1f,0f,1f,1f,0f,1f))
++        touch()
++    }
++    private val black=0xff000000.toInt()
++    private val red=floatArrayOf(1f,0f,0f)
++    private fun paint(s:Brush21=Brush21(),m:Mesh=plane(),src:IntArray=IntArray(4096){black})=
++        TexturePaint21(ImageLib.Pixels(64,64,src),m,0,M4.identity(),64,64,s)
++    @Test fun blenderProjection(){
++        val b=paint(src=IntArray(4096){it})
++        val lines=javaClass.getResourceAsStream("/phase21.txt")!!.bufferedReader().readLines()
++        assertEquals(4,lines.size)
++        for(line in lines){
++            val (x,y,u,v)=line.split(" ").map{it.toFloat()}
++            val idx=b.sample((x+1)*32,(1-y)*32)!!
++            assertEquals(u,(idx%64+.5f)/64,.02f)
++            assertEquals(v,1f-(idx/64+.5f)/64,.02f)
+         }
+-        for(k in half)assertTrue(half.contains(key(k.toInt(),(k shr 32).toInt())))
+-        assertEquals(2,m.verts.size-half.size/2+m.faces.size)
+     }
+-    @Test fun originalAndClosedSurface(){
+-        val src=Mesh.icoSphere(3)
+-        val original=ProjectIO.meshToJson(src).toString()
+-        val low=Retopo.reduce(src,Retopo.Settings(240))
+-        assertEquals(240,low.faces.size)
+-        closed(low)
+-        assertEquals(original,ProjectIO.meshToJson(src).toString())
+-    }
+-    @Test fun quadsAndWeights(){
+-        val src=Mesh.icoSphere(3)
+-        src.groups.add(VGroup("Rig",FloatArray(src.verts.size){0.7f}))
+-        src.vcol=FloatArray(src.verts.size*3){0.4f}
+-        val low=Retopo.reduce(src,Retopo.Settings(360,true))
+-        closed(low)
+-        assertEquals(360,low.faces.size)
+-        assertTrue(low.faces.all {it.size==4})
+-        assertTrue(low.hasVcol())
+-        assertTrue(low.groups.first().w.all{abs(it-0.7f)<0.0001f})
+-    }
+-    @Test fun boundaryUvAndRegions(){
+-        val src=Mesh.grid(22,22)
+-        UVOps.forPrimitive("Grid",src)
+-        src.faceMat=IntArray(src.faces.size){if(it%22<11)0 else 1}
+-        val seam=Mesh.ek(240,241)
+-        src.seams.add(seam);src.sharp.add(seam)
+-        val low=Retopo.reduce(src,Retopo.Settings(270))
+-        assertTrue(low.hasUV())
+-        assertTrue(low.faces.size<src.faces.size)
+-        assertEquals(setOf(0,1),low.faceMat!!.toSet())
+-        assertEquals(1,low.sharp.size)
+-        assertEquals(1,low.seams.size)
+-        assertTrue(src.verts.filter{abs(it.x)==1f || abs(it.y)==1f}.all{it in low.verts})
+-        for((i,f) in low.faces.withIndex())for(j in f.indices){
+-            val orig=src.verts.indexOf(low.verts[f[j]])
+-            val k=src.faces.indexOfFirst{orig in it}
+-            val c=src.faces[k].indexOf(orig)
+-            assertEquals(src.uv!![k][c*2],low.uv!![i][j*2],1e-6f)
+-        }
++    @Test fun drawAndFalloff(){
++        val b=paint()
++        b.dab(32f,32f,10f,red,PaintBlend.MIX,1f)
++        assertTrue(b.changed)
++        assertEquals(0xffff0000.toInt(),b.result[32*64+32])
++        assertEquals(black,b.result[0])
++        assertTrue((b.result[32*64+40] ushr 16 and 255) in 1..254)
++        val old=b.result.clone()
++        b.dab(32f,32f,10f,red,PaintBlend.MIX,1f)
++        assertArrayEquals(old,b.result)
++    }
++    @Test fun maskAndStencil(){
++        val old=ImageLib.pixelProvider
++        val img=ImageLib.add("Mask",1,1,byteArrayOf())
++        try{
++            ImageLib.pixelProvider={ImageLib.Pixels(1,1,intArrayOf(black))}
++            val s=Brush21().apply{mask=img.id;mode=2;stencilWidth=.5f}
++            val b=paint(s)
++            b.dab(32f,32f,8f,red,PaintBlend.MIX,1f)
++            assertFalse(b.changed)
++            s.invert=true
++            b.dab(32f,32f,32f,red,PaintBlend.MIX,1f)
++            assertTrue(b.changed)
++            assertEquals(black,b.result[32*64+5])
++        }finally{ImageLib.pixelProvider=old;ImageLib.images.remove(img.id)}
++    }
++    @Test fun slotsAndOcclusion(){
++        val m=plane(.5f)
++        m.verts.addAll(plane(-.5f).verts)
++        m.faces.add(intArrayOf(4,5,6,7));m.uv!!.add(m.uv!![0].clone())
++        m.faceMat=intArrayOf(0,1);m.touch()
++        val b=paint(m=m)
++        assertFalse(b.onSurface(32f,32f))
++        b.dab(32f,32f,8f,red,PaintBlend.MIX,1f)
++        assertFalse(b.changed)
++        val noDepth=paint(Brush21().apply{occlude=false},m)
++        noDepth.dab(32f,32f,8f,red,PaintBlend.MIX,1f)
++        assertTrue(noDepth.changed)
++    }
++    @Test fun fillAndErase(){
++        val s=Brush21().apply{tool=4}
++        val b=paint(s)
++        b.dab(32f,32f,4f,red,PaintBlend.MIX,1f)
++        assertTrue(b.result.all{it==0xffff0000.toInt()})
++        val other=paint(Brush21().apply{tool=5},src=b.result)
++        other.dab(32f,32f,5f,red,PaintBlend.MIX,1f)
++        assertEquals(0,other.result[32*64+32] ushr 24)
++    }
++    @Test fun packedImageAndHistory(){
++        val a=PaintImage21.png(2,1,intArrayOf(black,0x7fabc123))
++        val b=PaintImage21.png(2,1,intArrayOf(black,black))
++        val img=ImageLib.add("History",2,1,a)
++        try{
++            val history=UndoStack()
++            val scene=Scene()
++            history.pushPaint(img);img.bytes=b
++            history.jumpScene(1,scene)
++            assertArrayEquals(a,img.bytes)
++            history.jumpScene(-1,scene)
++            assertArrayEquals(b,img.bytes)
++            val input=java.io.DataInputStream(java.io.ByteArrayInputStream(a))
++            assertEquals(0x89504e47.toInt(),input.readInt())
++            assertEquals(0x0d0a1a0a,input.readInt())
++            for(tag in listOf("IHDR","IDAT","IEND")){
++                val data=ByteArray(input.readInt())
++                val name=ByteArray(4)
++                input.readFully(name);input.readFully(data)
++                assertEquals(tag,String(name,Charsets.US_ASCII))
++                val crc=java.util.zip.CRC32()
++                crc.update(name);crc.update(data)
++                assertEquals(crc.value.toInt(),input.readInt())
++                if(tag=="IDAT"){
++                    val row=java.util.zip.InflaterInputStream(java.io.ByteArrayInputStream(data)).use{it.readBytes()}
++                    assertEquals(1,row[0].toInt())
++                    for(i in 5..8)row[i]=(row[i]+row[i-4]).toByte()
++                    assertArrayEquals(byteArrayOf(1,0,0,0,-1,0xab.toByte(),0xc1.toByte(),0x23,0x7f),row)
++                }
++            }
++        }finally{ImageLib.images.remove(img.id)}
+     }
+-    @Test fun invalidInput(){
+-        val m=Mesh.cube()
+-        assertTrue(runCatching{Retopo.reduce(m,Retopo.Settings(0))}.isFailure)
+-        assertTrue(runCatching{Retopo.reduce(m,Retopo.Settings(7))}.isFailure)
+-        NativeCore.require()
+-        assertNull(NativeCore.nReduce(FloatArray(6),intArrayOf(0,1,4),BooleanArray(2),1,true,true))
+-    }
+-    @Test fun flatNormalAndSlope(){
+-        val lo=Mesh.plane()
+-        UVOps.forPrimitive("Plane",lo)
+-        val hi=Mesh.grid(10,10)
+-        val plain=Retopo.bake(hi,lo,32)
+-        assertTrue(plain.covered>700)
+-        assertEquals(0xff8080ff.toInt(),plain.argb[16*32+16])
+-        for(i in hi.verts.indices) hi.verts[i]=hi.verts[i].copy(z=hi.verts[i].x*0.5f)
+-        val color=Retopo.bake(hi,lo,32).argb[16*32+16]
+-        assertTrue((color shr 16 and 255)<110)
+-        assertTrue((color and 255)>220)
+-    }
+-    @Test fun atlasAndPacking(){
+-        val m=Mesh.cube()
+-        Retopo.atlas(m,64)
+-        val map=Retopo.bake(m,m,64)
+-        assertTrue(map.covered>1000)
+-        assertTrue(m.uv!!.all {loop->loop.all{it in 0f..1f}})
+-        val mat=Retopo.normalMaterial(null,19L)
+-        val tree=mat.tree!!
+-        val shader=ShaderGen.generate(tree)
+-        assertEquals(listOf(19L),shader.images)
+-        assertTrue(shader.code.contains("bl_normal_map"))
+-        assertFalse(shader.code.contains("pow(t"))
+-        val saved=ProjectIO.matFromJson(ProjectIO.matToJson(mat))
+-        assertTrue(saved.tree!!.nodes.any {it.str=="BMS_NORMAL_LINEAR"})
+-    }
+-    @Test fun autoClosedVolume(){
+-        val m=Mesh.icoSphere(3)
+-        val auto=Retopo.auto(m,220)
+-        assertTrue(auto.faces.size in 6 until m.faces.size)
+-        assertTrue(auto.faces.all{it.size==4})
+-        assertTrue(auto.verts.all{abs(it.length()-1f)<0.05f})
++    @Test fun canvasAndUv(){
++        val o=SceneObject(123L,"Plane",ObjectType.MESH)
++        o.mesh=plane().also{it.uv=null}
++        val img=PaintImage21.create(o,32)
++        try{
++            assertTrue(o.mesh!!.hasUV())
++            val n=PaintImage21.targets(o).single()
++            assertEquals(img.id,n.image)
++            n.opts["projection"]=2
++            assertTrue(PaintImage21.targets(o).isEmpty())
++        }finally{ImageLib.images.remove(img.id)}
+     }
+ }
+diff -urN before21/docs/Properties-Phase21.md current/docs/Properties-Phase21.md
+--- before21/docs/Properties-Phase21.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase21.md	2026-12-29 00:29:38.899746784 +0000
+@@ -0,0 +1,11 @@
++# Texture Paint and Brush Texture • BMS 1.87.27 ARM64
++
++Phase 21 builds on Phase 20. Phases 17 and 18 remain deferred.
++
++Select a mesh, then Texture Paint in the workspace or mode list. Properties → Texture and Tool expose the canvas, brush, mask and stencil. An unconnected base color gets a new packed canvas. For existing materials choose a flat UV image or create a canvas explicitly. Use Make Private Copy before painting if other objects share the image. Save your project to retain the PNG. Use Save Canvas as PNG for an external copy.
++
++Draw, Soften, Smear, Clone, Fill Face, Erase Alpha and Sample Color work on the active material slot. Choose a packed clone source and offsets for Clone. Brush stamps tint the selected color. The mask uses brightness and alpha. Stencil coordinates are fractions of the viewport. Rake, random angle, pressure, falloff, spacing, blending, seam padding and image history are available.
++
++Blender 4.3 references include scripts/startup/bl_ui/properties_paint_common.py and bpy ray casts on a UV plane. CI checks UV positions, pixel edits, occlusion, material slots, alpha, mask, undo/redo and PNG decoding. These tests cannot verify physical stylus response or GPU performance.
++
++Projection is on the active base mesh and ignores other objects, evaluated deformers and triangles crossing the eye plane. Shared UVs paint together. Use a single flat image with UV coordinates and optional static Mapping nodes. Large or repeated UV regions, clone offsets and seams have mobile limits. No UDIM, movie, particle or multi-object projection. Brush and mask use shared mapping. Rendering and brush behavior are approximations of Blender 4.3.
+diff -urN before21/tools/compare_phase21.py current/tools/compare_phase21.py
+--- before21/tools/compare_phase21.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/compare_phase21.py	2026-12-29 00:29:38.881563609 +0000
+@@ -0,0 +1,26 @@
++from pathlib import Path
++import bpy
++from mathutils import Vector
++from mathutils.geometry import barycentric_transform
++assert bpy.app.version[:2]==(4,3)
++bpy.ops.wm.read_factory_settings(use_empty=True)
++bpy.ops.mesh.primitive_plane_add(size=2,calc_uvs=True)
++obj=bpy.context.object
++mesh=obj.data
++mesh.calc_loop_triangles()
++rows=[]
++for x,y in [(-.625,.375),(.5,-.25),(.375,.625),(-.625,-.125)]:
++    ok,pt,normal,face=obj.ray_cast((x,y,2),(0,0,-1))
++    assert ok
++    for tri in mesh.loop_triangles:
++        coords=[mesh.vertices[i].co for i in tri.vertices]
++        basis=[Vector((1,0,0)),Vector((0,1,0)),Vector((0,0,1))]
++        if min(barycentric_transform(pt,*coords,*basis)) < -1e-5:
++            continue
++        uvs=[mesh.uv_layers.active.data[i].uv.to_3d() for i in tri.loops]
++        uv=barycentric_transform(pt,*coords,*uvs)
++        rows.append(f"{x} {y} {uv.x} {uv.y}")
++        break
++assert len(rows)==4
++print("Blender 4.3 paint UV",rows)
++Path('app/src/test/resources/phase21.txt').write_text('\n'.join(rows))
