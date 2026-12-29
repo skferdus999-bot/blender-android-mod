@@ -1,0 +1,413 @@
+diff -urN before1718/.github/workflows/viewport.yml current/.github/workflows/viewport.yml
+--- before1718/.github/workflows/viewport.yml	2026-12-29 12:08:43.906598674 +0000
++++ current/.github/workflows/viewport.yml	2026-12-29 12:48:16.433135539 +0000
+@@ -19,5 +19,5 @@
+       - run: bash gradlew :app:assembleDebug --max-workers=2
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: BMS-Properties-Phase27-1.87.39
++          name: BMS-Properties-Phase17-18-1.87.40
+           path: app/build/outputs/apk/debug/*.apk
+diff -urN before1718/app/build.gradle.kts current/app/build.gradle.kts
+--- before1718/app/build.gradle.kts	2026-12-29 12:08:43.904342732 +0000
++++ current/app/build.gradle.kts	2026-12-29 12:48:16.431149499 +0000
+@@ -17,8 +17,8 @@
+         applicationId = "com.bms.studio.obj0006.f9panel5"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = 196
+-        versionName = "1.87.39-properties-phase27"
++        versionCode = 197
++        versionName = "1.87.40-properties-phase17-18"
+         ndk { abiFilters += listOf("arm64-v8a") }
+         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") + (if (cpythonEnabled) listOf("-DBMS_CPYTHON_DIR=$cpythonCache") else emptyList()) } }
+     }
+diff -urN before1718/app/src/main/java/com/bms/studio/PropertyContext.kt current/app/src/main/java/com/bms/studio/PropertyContext.kt
+--- before1718/app/src/main/java/com/bms/studio/PropertyContext.kt	2026-12-28 11:38:14.904087933 +0000
++++ current/app/src/main/java/com/bms/studio/PropertyContext.kt	2026-12-29 12:47:35.646189222 +0000
+@@ -7,7 +7,7 @@
+         "Modifiers","Material"->type==ObjectType.MESH || type==ObjectType.CURVE || type==ObjectType.TEXT
+         "Particles"->type==ObjectType.MESH
+         "Data"->type!=null && type!=ObjectType.EMPTY
+-        "Bone"->type==ObjectType.ARMATURE && bone
++        "Bone","Bone Constraints"->type==ObjectType.ARMATURE && bone
+         else->true
+     }
+     fun resolve(tab:String,type:ObjectType?,bone:Boolean)=when{
+@@ -18,7 +18,7 @@
+     }
+     fun icon(type:ObjectType?)=type?.name?.lowercase()?:"data"
+     fun tint(name:String,base:Int)=when(name){
+-        "Data","Bone"->0xFF71C98B.toInt()
++        "Data","Bone","Bone Constraints"->0xFF71C98B.toInt()
+         "Object","Collection"->0xFFFFAE54.toInt()
+         "Modifiers","Particles","Constraints","Physics"->0xFF79ABEF.toInt()
+         "Material","Texture","World"->0xFFF08088.toInt()
+diff -urN before1718/app/src/main/java/com/bms/studio/core/Armature.kt current/app/src/main/java/com/bms/studio/core/Armature.kt
+--- before1718/app/src/main/java/com/bms/studio/core/Armature.kt	2026-12-28 11:38:14.890028045 +0000
++++ current/app/src/main/java/com/bms/studio/core/Armature.kt	2026-12-29 12:47:35.643841980 +0000
+@@ -28,7 +28,7 @@
+     /** Inverse Kinematics bone constraint (target object id, 0 = off). */
+     var ikTarget = 0L; var ikChain = 2; var ikIter = 500; var ikInfluence = 1f
+     /** IK constraint options (Blender bKinematicConstraint): pole target, pole angle (deg), rotation goal, stretch, weights. */
+-    var ikPole = 0L; var ikPoleAngle = 0f; var ikUseRot = false; var ikUseStretch = true; var ikWeight = 1f; var ikOrientWeight = 1f
++    var ikUseTail=true; var ikUseLocation=true; var inheritRotation=true; var localLocation=true; var ikPole = 0L; var ikPoleAngle = 0f; var ikUseRot = false; var ikUseStretch = true; var ikWeight = 1f; var ikOrientWeight = 1f
+     /** Pose-bone IK settings (bPoseChannel): lock_ik_x/y/z, use_ik_limit_x/y/z, ik_min/max (deg), ik_stiffness, ik_stretch. */
+     var ikLock = BooleanArray(3); var ikLimit = BooleanArray(3); var ikMin = floatArrayOf(-180f, -180f, -180f); var ikMax = floatArrayOf(180f, 180f, 180f)
+     var ikStiff = FloatArray(3); var ikStretch = 0f
+@@ -38,7 +38,7 @@
+     fun length() = (tail - head).length()
+     fun copy() = Bone(name, head, tail).also { b -> b.control=control.copy();b.envelope=envelope.copy(); b.bend=bend.copy(); b.groups.addAll(groups); b.hidden=hidden;rules.forEach{b.rules.add(it.copy())};b.rigifyType = rigifyType; b.roll = roll; b.parent = parent; b.connected = connected; b.deform = deform; b.sel = sel
+         b.pLoc = pLoc; b.pRot = pRot; b.pScale = pScale; b.ikTarget = ikTarget; b.ikChain = ikChain; b.ikIter = ikIter; b.ikInfluence = ikInfluence
+-        b.ikPole = ikPole; b.ikPoleAngle = ikPoleAngle; b.ikUseRot = ikUseRot; b.ikUseStretch = ikUseStretch; b.ikWeight = ikWeight; b.ikOrientWeight = ikOrientWeight
++        b.ikUseTail=ikUseTail; b.ikUseLocation=ikUseLocation; b.inheritRotation=inheritRotation; b.localLocation=localLocation; b.ikPole = ikPole; b.ikPoleAngle = ikPoleAngle; b.ikUseRot = ikUseRot; b.ikUseStretch = ikUseStretch; b.ikWeight = ikWeight; b.ikOrientWeight = ikOrientWeight
+         b.ikLock = ikLock.clone(); b.ikLimit = ikLimit.clone(); b.ikMin = ikMin.clone(); b.ikMax = ikMax.clone(); b.ikStiff = ikStiff.clone(); b.ikStretch = ikStretch }
+ }
+ 
+@@ -51,12 +51,12 @@
+     var activeBone = -1
+     var inFront=true
+     var display = 0           // 0 = Octahedral, 1 = Stick
+-    var showNames = false
++    var restPosition=false; var showAxes=false; var showNames = false
+     var poseVersion = 0; private set
+     var restVersion = 0; private set
+     fun touchPose() { poseVersion++ }
+     fun touchRest() { restVersion++; poseVersion++ }
+-    fun copy() = ArmatureData().also { a -> a.actions.addAll(actions); poses.forEach{a.poses.add(it.duplicate())};bones.forEach { a.bones.add(it.copy()) }; a.activeCollection=activeCollection;collections.forEach{a.collections.add(it.copy())};a.activeBone = activeBone; a.inFront=inFront; a.display = display; a.showNames = showNames }
++    fun copy() = ArmatureData().also { a -> a.actions.addAll(actions); poses.forEach{a.poses.add(it.duplicate())};bones.forEach { a.bones.add(it.copy()) }; a.activeCollection=activeCollection;collections.forEach{a.collections.add(it.copy())};a.activeBone = activeBone; a.inFront=inFront; a.display = display; a.restPosition=restPosition; a.showAxes=showAxes; a.showNames = showNames }
+     fun index(name: String) = bones.indexOfFirst { it.name == name }
+     fun uniqueName(base: String): String { if (bones.none { it.name == base }) return base
+         var i = 1; while (true) { val n = base + "." + i.toString().padStart(3, '0'); if (bones.none { it.name == n }) return n; i++ } }
+@@ -127,12 +127,13 @@
+         return solvePose(a,goals,emptyMap())
+     }
+     private fun solvePose(a:ArmatureData,goals:Map<Int,IKGoal>,targets:Map<Long,FloatArray>):Array<FloatArray>{
++        if(a.restPosition)return Array(a.bones.size){a.restMatrix(it)}
+         val n = a.bones.size; val extra = Array(n) { M4.identity() }
+         var pose = fk(a, extra, targets)
+         for ((tip, g) in goals) {
+             val tb = a.bones.getOrNull(tip) ?: continue
+             if (tb.ikInfluence <= 0f) continue
+-            val chain = ArrayList<Int>(); var j = tip; val limit = if (tb.ikChain <= 0) 255 else tb.ikChain
++            val chain = ArrayList<Int>(); var j = if(tb.ikUseTail)tip else tb.parent; if(j !in a.bones.indices || (!tb.ikUseLocation && !tb.ikUseRot))continue; val limit = if (tb.ikChain <= 0) 255 else tb.ikChain
+             while (j >= 0 && chain.size < limit) { chain.add(j); j = a.bones[j].parent }
+             chain.reverse() // root first, like PoseTree
+             val ik = solveChain(a, pose, chain, g, tb) ?: continue
+@@ -196,7 +197,7 @@
+             goalPos = goalPos * fac + endPos * mfac
+             goalRot = Q.toM3(Q.interp(Q.fromM3(goalRot), Q.fromM3(norm3(endRot)), mfac))
+         }
+-        if (con.ikWeight != 0f) solver.addGoal(tipSeg, goalPos, con.ikWeight.toDouble())
++        if (con.ikUseLocation && con.ikWeight != 0f) solver.addGoal(tipSeg, goalPos, con.ikWeight.toDouble())
+         if (con.ikUseRot && con.ikOrientWeight != 0f) solver.addGoalOrientation(tipSeg, goalRot, con.ikOrientWeight.toDouble())
+         solver.solve(con.ikIter.coerceIn(1, 10000))
+         val out = ArrayList<FloatArray>(); val stretchArr = DoubleArray(tn) { 1.0 }
+@@ -252,10 +253,24 @@
+             if(busy[i] || depth>=256)return rest[i]
+             busy[i]=true
+             val b = a.bones[i]
+-            val loc = if (b.connected) Vec3.ZERO else b.pLoc
++            val loc = when {
++                b.connected -> Vec3.ZERO
++                b.localLocation -> b.pLoc
++                else -> {
++                    val ref=if(b.parent in rest.indices)rotPart(rest[b.parent]) else M4.identity()
++                    M4.transformPoint(M4.mul(M4.invert(rotPart(rest[i])),ref),b.pLoc)
++                }
++            }
+             val local = M4.mul(M4.trs(loc, b.pRot, b.pScale), extra[i])
+             val p = b.parent
+             val base=if(p in 0 until n) M4.mul(M4.mul(get(p,depth+1),M4.invert(rest[p])),rest[i]) else rest[i]
++            if(!b.inheritRotation && p in 0 until n){
++                for(k in 0..2){
++                    val j=k*4
++                    val len=Vec3(base[j],base[j+1],base[j+2]).length()
++                    for(d in 0..2)base[j+d]=rest[i][j+d]*len
++                }
++            }
+             val m=if(b.rules.isEmpty())M4.mul(base,local) else BoneRig.solve(b,base,local,targets){name->
+                 val idx=a.index(name)
+                 if(idx<0 || busy[idx])null else get(idx,depth+1)
+diff -urN before1718/app/src/main/java/com/bms/studio/core/ProjectIO.kt current/app/src/main/java/com/bms/studio/core/ProjectIO.kt
+--- before1718/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 09:12:52.618311812 +0000
++++ current/app/src/main/java/com/bms/studio/core/ProjectIO.kt	2026-12-29 12:47:35.645900831 +0000
+@@ -406,7 +406,7 @@
+                         key.back = d(11); key.amplitude = d(12); key.period = d(13) } }) } }
+             c.sort(); c.recalc(); a.curves.removeAll { it.path == c.path && it.index == c.index }; a.curves.add(c) } }
+         return a }
+-    fun armToJson(a: ArmatureData): JSONObject = JSONObject().put("active", a.activeBone).put("display", a.display).put("inFront",a.inFront).put("showNames", a.showNames)
++    fun armToJson(a: ArmatureData): JSONObject = JSONObject().put("active", a.activeBone).put("display", a.display).put("inFront",a.inFront).put("restPosition",a.restPosition).put("showAxes",a.showAxes).put("showNames", a.showNames)
+         .put("rigActions",JSONArray().also{arr->a.actions.forEach{arr.put(it.json())}})
+         .put("poseLibrary",JSONArray().also{arr->a.poses.forEach{asset->
+             arr.put(JSONObject().put("name",asset.name).put("values",JSONArray().also{vs->
+@@ -423,7 +423,7 @@
+             .put("hidden",b.hidden).put("collections",JSONArray().also{arr->b.groups.forEach{arr.put(it)}})
+             .put("boneRules",JSONArray().also{arr->b.rules.forEach{r->arr.put(conToJson(r.c).put("sub",r.bone).put("local",r.local))}})
+             .put("controller",b.control.json()).put("ikTarget", b.ikTarget).put("ikChain", b.ikChain).put("ikIter", b.ikIter).put("ikInfluence", b.ikInfluence.toDouble())
+-            .put("env",JSONArray().put(b.envelope.head.toDouble()).put(b.envelope.tail.toDouble()).put(b.envelope.distance.toDouble()).put(b.envelope.weight.toDouble())).put("bend",b.bend.json()).put("ikPole", b.ikPole).put("ikPoleAngle", b.ikPoleAngle.toDouble()).put("ikUseRot", b.ikUseRot).put("ikUseStretch", b.ikUseStretch)
++            .put("env",JSONArray().put(b.envelope.head.toDouble()).put(b.envelope.tail.toDouble()).put(b.envelope.distance.toDouble()).put(b.envelope.weight.toDouble())).put("bend",b.bend.json()).put("ikUseTail",b.ikUseTail).put("ikUseLocation",b.ikUseLocation).put("inheritRotation",b.inheritRotation).put("localLocation",b.localLocation).put("ikPole", b.ikPole).put("ikPoleAngle", b.ikPoleAngle.toDouble()).put("ikUseRot", b.ikUseRot).put("ikUseStretch", b.ikUseStretch)
+             .put("ikWeight", b.ikWeight.toDouble()).put("ikOrientWeight", b.ikOrientWeight.toDouble()).put("ikStretch", b.ikStretch.toDouble())
+             .put("ikLock", JSONArray().also { x -> b.ikLock.forEach { x.put(it) } }).put("ikLimit", JSONArray().also { x -> b.ikLimit.forEach { x.put(it) } })
+             .put("ikMin", JSONArray().also { x -> b.ikMin.forEach { x.put(it.toDouble()) } }).put("ikMax", JSONArray().also { x -> b.ikMax.forEach { x.put(it.toDouble()) } })
+@@ -458,13 +458,13 @@
+                 }}
+                 bj.optJSONObject("controller")?.let{b.control=BoneControl.read(it)};b.ikTarget = bj.optLong("ikTarget"); b.ikChain = bj.optInt("ikChain", 2); b.ikIter = bj.optInt("ikIter", 20); b.ikInfluence = bj.optDouble("ikInfluence", 1.0).toFloat()
+                 bj.optJSONArray("env")?.let{e-> b.envelope=Envelope(e.optDouble(0,.1).toFloat(),e.optDouble(1,.05).toFloat(),e.optDouble(2,.25).toFloat(),e.optDouble(3,1.0).toFloat())}
+-                bj.optJSONObject("bend")?.let{b.bend=Bend.read(it)}; b.ikPole = bj.optLong("ikPole"); b.ikPoleAngle = bj.optDouble("ikPoleAngle", 0.0).toFloat(); b.ikUseRot = bj.optBoolean("ikUseRot"); b.ikUseStretch = bj.optBoolean("ikUseStretch", true)
++                bj.optJSONObject("bend")?.let{b.bend=Bend.read(it)}; b.ikUseTail=bj.optBoolean("ikUseTail",true); b.ikUseLocation=bj.optBoolean("ikUseLocation",true); b.inheritRotation=bj.optBoolean("inheritRotation",true); b.localLocation=bj.optBoolean("localLocation",true); b.ikPole = bj.optLong("ikPole"); b.ikPoleAngle = bj.optDouble("ikPoleAngle", 0.0).toFloat(); b.ikUseRot = bj.optBoolean("ikUseRot"); b.ikUseStretch = bj.optBoolean("ikUseStretch", true)
+                 b.ikWeight = bj.optDouble("ikWeight", 1.0).toFloat(); b.ikOrientWeight = bj.optDouble("ikOrientWeight", 1.0).toFloat(); b.ikStretch = bj.optDouble("ikStretch", 0.0).toFloat()
+                 bj.optJSONArray("ikLock")?.let { x -> for (k in 0..2) b.ikLock[k] = x.optBoolean(k) }; bj.optJSONArray("ikLimit")?.let { x -> for (k in 0..2) b.ikLimit[k] = x.optBoolean(k) }
+                 bj.optJSONArray("ikMin")?.let { x -> for (k in 0..2) b.ikMin[k] = x.optDouble(k, -180.0).toFloat() }; bj.optJSONArray("ikMax")?.let { x -> for (k in 0..2) b.ikMax[k] = x.optDouble(k, 180.0).toFloat() }
+                 bj.optJSONArray("ikStiff")?.let { x -> for (k in 0..2) b.ikStiff[k] = x.optDouble(k, 0.0).toFloat() }; b.rigifyType = bj.optString("rigify", "") }) } }
+         for (b in a.bones) if (b.parent >= a.bones.size) b.parent = -1
+-        a.activeBone = j.optInt("active", -1).coerceIn(-1, a.bones.size - 1); a.display = j.optInt("display").coerceIn(0,4); a.inFront=j.optBoolean("inFront",true); a.showNames = j.optBoolean("showNames"); return a }
++        a.activeBone = j.optInt("active", -1).coerceIn(-1, a.bones.size - 1); a.display = j.optInt("display").coerceIn(0,4); a.inFront=j.optBoolean("inFront",true); a.restPosition=j.optBoolean("restPosition",false); a.showAxes=j.optBoolean("showAxes",false); a.showNames = j.optBoolean("showNames"); return a }
+     fun conToJson(c: Constraint): JSONObject = JSONObject().put("type", c.type.name).put("name", c.name).put("enabled", c.enabled).put("influence", c.influence.toDouble()).put("target", c.target)
+         .put("settings16",c.settings16).put("use", JSONArray().put(c.useX).put(c.useY).put(c.useZ)).put("offset", c.offset).put("track", c.trackAxis).put("up", c.upAxis).put("min", v3(c.min)).put("max", v3(c.max))
+         .put("lim", JSONArray().put(c.useMinX).put(c.useMinY).put(c.useMinZ).put(c.useMaxX).put(c.useMaxY).put(c.useMaxZ))
+diff -urN before1718/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt
+--- before1718/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 12:07:55.611954465 +0000
++++ current/app/src/main/java/com/bms/studio/ui/PropertiesPanel.kt	2026-12-29 12:47:35.657590652 +0000
+@@ -20,7 +20,7 @@
+         Tab("tool", "Tool"), Tab("render", "Render"), Tab("output", "Output"), Tab("viewlayer", "View Layer"), Tab("scene", "Scene"),
+         Tab("world", "World"), Tab("collection", "Collection"), Tab("object", "Object"), Tab("modifier", "Modifiers"),
+         Tab("particles", "Particles"), Tab("physics", "Physics"), Tab("constraint", "Constraints"),
+-        Tab("data", "Data"), Tab("bone", "Bone"), Tab("material", "Material"), Tab("texture", "Texture"))
++        Tab("data", "Data"), Tab("bone", "Bone"), Tab("material", "Material"), Tab("texture", "Texture"), Tab("constraint","Bone Constraints"))
+     private val expanded6=HashMap<String,Boolean>()
+     private val scroll6=HashMap<String,Int>()
+     private var lastTab=""
+@@ -494,7 +494,8 @@
+             "Physics" to listOf("Physics", "Rigid Body", "Cloth", "Collision", "Force Field", "Wind", "Vortex", "Turbulence", "Drag", "Mass", "Friction", "Bounciness", "Bake"),
+             "Constraints" to listOf("Constraints", "Track To", "Copy Location", "Copy Rotation", "Copy Scale", "Limit", "IK", "Child Of", "Damped Track", "Influence"),
+             "Data" to listOf("Data", "Bone Collections", "Vertex Groups", "Shape Keys", "UV Maps", "Normals", "Camera", "Focal Length", "DOF", "Light", "Power", "Curve", "Text", "Font", "Extrude", "Bevel", "Armature", "Mesh", "Shade Smooth", "Lens", "Type", "Focal Length", "Ortho Scale", "Sensor Width", "Clip Start", "Clip End", "◆ Keyframe Focal Length", "Depth of Field", "Focus Distance", "F-Stop", "Focus Object", "Light", "Radius / Size", "◆ Keyframe Power", "Spot Size", "Spot Blend", "Area Shape", "Area Size Y", "Sun Angle", "Cast Shadows", "Shape", "Resolution U", "Fill closed splines (2D)", "Geometry", "Extrude", "Bevel Depth", "Bevel Resolution", "Fill Caps", "Text", "Edit Text · Tab", "3D Text Studio…", "Body", "Font", "Family", "Reset Style Fonts", "Paragraph", "Reset Spacing", "Align X", "Align Y", "Character Spacing", "Word Spacing", "Line Spacing", "Offset X", "Offset Y", "Transform", "Size", "Shear", "Text on Curve", "Curve", "Spline", "Reverse Direction", "Path Offset %", "Clear Path", "Deform", "Add Bend", "Add Twist", "Modifiers…", "Convert", "Mesh · Keep Original", "Convert to Mesh…", "Font Style", "Small Caps (whole text)", "Small Caps Scale", "Underline (whole text)", "Underline Position", "Underline Thickness", "Text Box", "Width", "Height", "Overflow", "Fill Mode", "Offset", "Profile Exponent", "Reset Geometry", "Skeleton", "Display As", "In Front", "Show Names", "Bone properties…"),
+-            "Bone" to listOf("Bone", "Bone Constraints", "IK / FK", "Roll", "Deform", "IK", "Limits", "Stiffness", "Stretch", "Envelope", "Parent", "Connected"),
++            "Bone Constraints" to listOf("Bone Constraints","IK / FK","Pole Target","Iterations","Use Tail","Influence","Chain Length"),
++            "Bone" to listOf("Bone", "Relations", "Roll", "Deform", "IK", "Limits", "Stiffness", "Stretch", "Envelope", "Parent", "Connected"),
+             "Material" to listOf("Material", "Principled BSDF", "Base Color", "Metallic", "Roughness", "IOR", "Transmission", "Emission", "Alpha", "Shader Nodes", "Use Nodes", "Thin Film", "Coat", "Sheen", "Subsurface", "Specular", "Anisotropic", "Preview", "Backface Culling"),
+             "Texture" to listOf("Texture", "Texture Paint", "Brush Texture", "Canvas", "Mask", "Stencil", "Noise", "Voronoi", "Wave", "Magic", "Brick", "Checker", "Gradient", "Image", "Mapping", "Color Ramp")
+         )
+@@ -537,7 +538,7 @@
+         trail.text=(if(pinned)"◆  " else "")+contextName+"  ›  "+when(current){
+             "Material"->a?.material?.name?:"Material"
+             "Data"->(a?.type?.name?.lowercase()?.replaceFirstChar{it.uppercase()}?:"Object")+" Data"
+-            "Bone"->arm?.bones?.getOrNull(arm.activeBone)?.name?:"Bone"
++            "Bone","Bone Constraints"->arm?.bones?.getOrNull(arm.activeBone)?.name?:"Bone"
+             else->current
+         }
+         trail.setTextColor(if(pinned)0xFFFFBC69.toInt() else T.TEXT_DIM)
+@@ -2725,6 +2726,8 @@
+                     }
+                     ObjectType.ARMATURE -> { val ad = a.armature!!
+                         section("Skeleton") { p ->
++                            choice(p,"Position",listOf("Pose Position","Rest Position"),{if(ad.restPosition)1 else 0}){v->rigChange(ad,"Skeleton Position"){ad.restPosition=v==1;a.invalidateEval()}}
++                            check(p,"Axes",{ad.showAxes}){v->rigChange(ad,"Bone Axes"){ad.showAxes=v}}
+                             label(p, "Bones: ${ad.bones.size}. Tab = Edit Mode (bones), Ctrl+Tab = Pose Mode.", T.TEXT)
+                             choice(p, "Display As", RigView.modes, { ad.display }) { ad.display = it;ed.dirty=true }
+                             check(p,"In Front",{ad.inFront}){ad.inFront=it;ed.dirty=true}
+@@ -2740,7 +2743,7 @@
+             "Constraints" -> buildConstraints(a)
+             "Physics" -> buildPhysics(a)
+             "Particles" -> buildParticles(a)
+-            "Bone" -> buildBone(a)
++            "Bone","Bone Constraints" -> buildBone(a)
+             "Modifiers" -> buildModifiers(a)
+             "Material" -> buildMaterial(a)
+             "Texture" -> {textures6(a);buildTextures()}
+@@ -4509,6 +4512,45 @@
+         val b = ad.bones.getOrNull(ad.activeBone)
+         if (b == null) { label(content, "No active bone. Enter Edit or Pose Mode and tap a bone."); return }
+         title.text = b.name
++        if(current=="Bone Constraints"){
++            if(ed.arm.obj!==a || ed.arm.mode!=ArmEdit.M.POSE){
++                label(content,"Enter Pose Mode to manage bone constraints.")
++                button(content,"Pose Mode"){ed.arm.enter(ArmEdit.M.POSE);refresh()}
++                return
++            }
++            section("Constraint Stack"){p->
++                if(ad.restPosition)label(p,"Rest Position is active. Switch to Pose Position to preview.")
++                button(p,"Copy Constraints to Selected"){rigChange(ad,"Copy Bone Constraints"){
++                    for(i in BoneOps.selected(ad))if(i!=ad.activeBone){
++                        val dst=ad.bones[i]
++                        b.rules.forEach{dst.rules.add(it.copy())}
++                    }
++                }}
++                button(p,"Remove Disabled Constraints"){rigChange(ad,"Clean Constraints"){b.rules.removeAll{!it.c.enabled}}}
++            }
++            boneRulesPanel(a,ad,b)
++        section("Inverse Kinematics", b.ikTarget != 0L) { p ->
++            check(p,"Use Tail",{b.ikUseTail}){v->rigChange(ad,"IK Tail"){b.ikUseTail=v}}
++            check(p,"Use Location",{b.ikUseLocation}){v->rigChange(ad,"IK Location"){b.ikUseLocation=v}}
++            if(!b.ikUseTail && b.parent<0)label(p,"Use Tail is off and this bone has no parent.")
++            if(!b.ikUseLocation && !b.ikUseRot)label(p,"Enable location or rotation to solve IK.")
++            val targets = ed.scene.objects.filter { it.id != a.id }
++            choice(p, "IK Target", listOf("(none)") + targets.map { it.name }, { (targets.indexOfFirst { it.id == b.ikTarget } + 1).coerceAtLeast(0) }) { b.ikTarget = if (it == 0) 0L else targets[it - 1].id; ad.touchPose(); a.invalidateEval() }
++            fun ik(f: () -> Unit) { f(); ad.touchPose(); a.invalidateEval(); ed.changed("transform") }
++            choice(p, "Pole Target", listOf("(none)") + targets.map { it.name }, { (targets.indexOfFirst { it.id == b.ikPole } + 1).coerceAtLeast(0) }) { ik { b.ikPole = if (it == 0) 0L else targets[it - 1].id } }
++            if (b.ikPole != 0L) num(p, "Pole Angle", { b.ikPoleAngle }, { v -> ik { b.ikPoleAngle = v.coerceIn(-180f, 180f) } }, 5f, -180f, 180f, digits = 1, suffix = "°")
++            num(p, "Chain Length", { b.ikChain.toFloat() }, { ik { b.ikChain = it.toInt().coerceIn(0, 255) } }, 1f, 0f, 255f, isInt = true)
++            num(p, "Iterations", { b.ikIter.toFloat() }, { ik { b.ikIter = it.toInt().coerceIn(1, 10000) } }, 10f, 1f, 10000f, isInt = true)
++            check(p, "Stretch", { b.ikUseStretch }) { v -> ik { b.ikUseStretch = v } }
++            num(p, "Weight Position", { b.ikWeight }, { v -> ik { b.ikWeight = v.coerceIn(0.01f, 1f) } }, 0.05f, 0.01f, 1f)
++            check(p, "Rotation", { b.ikUseRot }) { v -> ik { b.ikUseRot = v } }
++            if (b.ikUseRot) num(p, "Weight Rotation", { b.ikOrientWeight }, { v -> ik { b.ikOrientWeight = v.coerceIn(0.01f, 1f) } }, 0.05f, 0.01f, 1f)
++            num(p, "Influence", { b.ikInfluence }, { ik { b.ikInfluence = it.coerceIn(0f, 1f) } }, 0.05f, 0f, 1f)
++            label(p, "Blender Standard IK solver (intern/iksolver: SDLS Jacobian). Chain length 0 = up to the root.")
++        }
++            return
++        }
++        button(content,"Bone Constraints…"){current="Bone Constraints";refresh()}
+         section("Custom Bone Controller"){p->
+             val ctrl=b.control
+             button(p,"Shape · "+BoneControl.names[ctrl.shape]){controlShape(ad,b)}
+@@ -4545,11 +4587,14 @@
+             num(p,"Distance",{e.distance},{e.distance=it;ad.touchPose()},.01f,0f)
+             num(p,"Weight",{e.weight},{e.weight=it;ad.touchPose()},.05f,0f,1f)
+         }
+-        if(ed.arm.obj===a && ed.arm.mode==ArmEdit.M.POSE)boneRulesPanel(a,ad,b)
++
+         section("Bone") { p ->
+             textRow(p, "Name", { b.name }) { ed.arm.renameActive(it) }
+             val others = ad.bones.indices.filter { it != ad.activeBone && !ad.isAncestor(ad.activeBone, it) }
+             choice(p, "Parent", listOf("(none)") + others.map { ad.bones[it].name }, { (others.indexOf(b.parent) + 1).coerceAtLeast(0) }) { b.parent = if (it == 0) -1 else others[it - 1]; if (b.parent < 0) b.connected = false; ad.enforceConnected(); ad.touchRest(); a.invalidateEval() }
++            check(p,"Inherit Rotation",{b.inheritRotation}){v->rigChange(ad,"Inherit Rotation"){b.inheritRotation=v}}
++            check(p,"Local Location",{b.localLocation}){v->rigChange(ad,"Local Location"){b.localLocation=v}}
++            check(p,"Hide",{b.hidden}){v->rigChange(ad,"Hide Bone"){b.hidden=v}}
+             check(p, "Connected", { b.connected }) { b.connected = it && b.parent >= 0; ad.enforceConnected(); ad.touchRest() }
+             check(p, "Deform", { b.deform }) { b.deform = it; ad.touchPose(); a.invalidateEval() }
+         }
+@@ -4569,21 +4614,6 @@
+             button(p, "◆ Keyframe Location / Rotation / Scale") { ed.pushUndo("Insert Keyframe"); val n = Anim.keyPaths(a, Anim.TRANSFORM.map { "$root.$it" }, ed.scene.frame.toFloat(), ed.keyInterp); toast("Inserted $n keys"); ed.changed("scene"); ed.changed("frame") }
+             button(p, "Clear Pose (this bone)") { ed.pushUndo("Clear Pose"); pose { b.pLoc = Vec3.ZERO; b.pRot = Vec3.ZERO; b.pScale = Vec3.ONE } }
+         }
+-        section("Inverse Kinematics", b.ikTarget != 0L) { p ->
+-            val targets = ed.scene.objects.filter { it.id != a.id }
+-            choice(p, "IK Target", listOf("(none)") + targets.map { it.name }, { (targets.indexOfFirst { it.id == b.ikTarget } + 1).coerceAtLeast(0) }) { b.ikTarget = if (it == 0) 0L else targets[it - 1].id; ad.touchPose(); a.invalidateEval() }
+-            fun ik(f: () -> Unit) { f(); ad.touchPose(); a.invalidateEval(); ed.changed("transform") }
+-            choice(p, "Pole Target", listOf("(none)") + targets.map { it.name }, { (targets.indexOfFirst { it.id == b.ikPole } + 1).coerceAtLeast(0) }) { ik { b.ikPole = if (it == 0) 0L else targets[it - 1].id } }
+-            if (b.ikPole != 0L) num(p, "Pole Angle", { b.ikPoleAngle }, { v -> ik { b.ikPoleAngle = v.coerceIn(-180f, 180f) } }, 5f, -180f, 180f, digits = 1, suffix = "°")
+-            num(p, "Chain Length", { b.ikChain.toFloat() }, { ik { b.ikChain = it.toInt().coerceIn(0, 255) } }, 1f, 0f, 255f, isInt = true)
+-            num(p, "Iterations", { b.ikIter.toFloat() }, { ik { b.ikIter = it.toInt().coerceIn(1, 10000) } }, 10f, 1f, 10000f, isInt = true)
+-            check(p, "Stretch", { b.ikUseStretch }) { v -> ik { b.ikUseStretch = v } }
+-            num(p, "Weight Position", { b.ikWeight }, { v -> ik { b.ikWeight = v.coerceIn(0.01f, 1f) } }, 0.05f, 0.01f, 1f)
+-            check(p, "Rotation", { b.ikUseRot }) { v -> ik { b.ikUseRot = v } }
+-            if (b.ikUseRot) num(p, "Weight Rotation", { b.ikOrientWeight }, { v -> ik { b.ikOrientWeight = v.coerceIn(0.01f, 1f) } }, 0.05f, 0.01f, 1f)
+-            num(p, "Influence", { b.ikInfluence }, { ik { b.ikInfluence = it.coerceIn(0f, 1f) } }, 0.05f, 0f, 1f)
+-            label(p, "Blender Standard IK solver (intern/iksolver: SDLS Jacobian). Chain length 0 = up to the root.")
+-        }
+         section("Inverse Kinematics (Bone)", b.ikLock.any { it } || b.ikLimit.any { it } || b.ikStretch > 0f) { p ->
+             fun ik(f: () -> Unit) { f(); ad.touchPose(); a.invalidateEval(); ed.changed("transform") }
+             val ax = listOf("X", "Y", "Z")
+diff -urN before1718/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt current/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt
+--- before1718/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt	2026-12-29 00:29:38.895873353 +0000
++++ current/app/src/main/java/com/bms/studio/viewport/ViewportOverlay.kt	2026-12-29 12:47:35.646698061 +0000
+@@ -1912,7 +1912,7 @@
+         val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+         for (o in s.objects) { val a = o.armature ?: continue; if (!s.isVisible(o) || a.bones.isEmpty()) continue
+             if (ed.localViewIds?.contains(o.id) == false) continue
+-            if(!a.showNames && !(am.active && am.objId==o.id))continue
++            if(!a.showNames && !a.showAxes && !(am.active && am.objId==o.id))continue
+             val w = s.worldMatrix(o); val mine = am.active && am.objId == o.id; val pose = if (am.mode == ArmEdit.M.EDIT && mine) null else Arm.evaluatePose(s, o)
+             a.bones.forEachIndexed { i, b ->
+                 if(!BoneRig.visible(a,b))return@forEachIndexed
+@@ -1932,6 +1932,17 @@
+                 if (b.parent >= 0 && !b.connected && mine) { val ph = if (pose == null) a.bones[b.parent].tail else M4.transformPoint(pose[b.parent], Vec3(0f, a.bones[b.parent].length(), 0f))
+                     cam.project(M4.transformPoint(w, ph))?.let { pp -> bp.style = Paint.Style.STROKE; bp.strokeWidth = T.dp(1f); bp.color = 0x99FFFFFF.toInt()
+                         bp.pathEffect = DashPathEffect(floatArrayOf(T.dp(4f), T.dp(4f)), 0f); c.drawLine(hs[0], hs[1], pp[0], pp[1], bp); bp.pathEffect = null } }
++                if(a.showAxes){
++                    val size=b.length()*.25f
++                    bp.style=Paint.Style.STROKE
++                    bp.strokeWidth=T.dp(1.5f)
++                    for(axis in 0..2){
++                        val v=when(axis){0->Vec3(size,0f,0f);1->Vec3(0f,size,0f);else->Vec3(0f,0f,size)}
++                        val end=cam.project(M4.transformPoint(w,M4.transformPoint(mat,v)))?:continue
++                        bp.color=when(axis){0->0xffef5350.toInt();1->0xff83cf54.toInt();else->0xff529aff.toInt()}
++                        c.drawLine(hs[0],hs[1],end[0],end[1],bp)
++                    }
++                }
+                 if (a.showNames || (mine && act)) { bp.style = Paint.Style.FILL; bp.textSize = T.dp(10f); bp.color = 0xFFE6E6E6.toInt(); c.drawText(b.name, (hs[0] + ts[0]) / 2 + T.dp(4f), (hs[1] + ts[1]) / 2, bp) }
+             }
+         }
+diff -urN before1718/app/src/test/java/com/bms/studio/core/Rig1718Test.kt current/app/src/test/java/com/bms/studio/core/Rig1718Test.kt
+--- before1718/app/src/test/java/com/bms/studio/core/Rig1718Test.kt	1970-01-01 00:00:00.000000000 +0000
++++ current/app/src/test/java/com/bms/studio/core/Rig1718Test.kt	2026-12-29 12:48:16.434341610 +0000
+@@ -0,0 +1,43 @@
++package com.bms.studio.core
++import org.junit.Test
++import org.junit.Assert.*
++import com.bms.studio.PropertyContext
++class Rig1718Test {
++    val a=ArmatureData()
++    val b=Bone("Root",Vec3.ZERO,Vec3.Y)
++    init { a.bones.add(b) }
++    @Test fun rest(){
++        b.pLoc=Vec3(2f,0f,0f)
++        a.restPosition=true
++        assertArrayEquals(a.restMatrix(0),Arm.poseMatrices(a)[0],.0001f)
++        a.restPosition=false
++        assertEquals(2f,Arm.poseMatrices(a)[0][12],.0001f)
++    }
++    @Test fun noGoals(){
++        b.ikUseTail=false
++        val target=mapOf(0 to Vec3(1f,0f,0f))
++        assertArrayEquals(a.restMatrix(0),Arm.poseMatrices(a,target)[0],.0001f)
++        b.ikUseTail=true;b.ikUseLocation=false
++        assertArrayEquals(a.restMatrix(0),Arm.poseMatrices(a,target)[0],.0001f)
++    }
++    @Test fun persisted(){
++        b.ikUseLocation=false;b.ikUseTail=false;b.localLocation=false;b.inheritRotation=false
++        a.restPosition=true;a.showAxes=true
++        val c=ProjectIO.armFromJson(ProjectIO.armToJson(a.copy()))
++        assertTrue(c.restPosition && c.showAxes)
++        with(c.bones.single()){assertFalse(ikUseTail || ikUseLocation || localLocation || inheritRotation)}
++    }
++    @Test fun tab(){
++        assertTrue(PropertyContext.visible("Bone Constraints",ObjectType.ARMATURE,true))
++        assertFalse(PropertyContext.visible("Bone Constraints",ObjectType.MESH,true))
++        assertFalse(PropertyContext.visible("Bone Constraints",ObjectType.ARMATURE,false))
++    }
++    @Test fun rotation(){
++        val child=Bone("Child",Vec3.Y,Vec3(0f,2f,0f))
++        child.parent=0;child.inheritRotation=false;a.bones.add(child)
++        b.pRot=Vec3(0f,0f,90f)
++        val m=Arm.poseMatrices(a)[1]
++        assertEquals(1f,m[5],.0001f)
++        assertEquals(-1f,m[12],.0001f)
++    }
++}
+diff -urN before1718/docs/Properties-Phase17-18.md current/docs/Properties-Phase17-18.md
+--- before1718/docs/Properties-Phase17-18.md	1970-01-01 00:00:00.000000000 +0000
++++ current/docs/Properties-Phase17-18.md	2026-12-29 12:48:16.436570684 +0000
+@@ -0,0 +1,4 @@
++# BMS Properties 1.87.40
++Select an armature under Data to switch Rest / Pose Position and draw local axes. Bone adds Hide, Local Location and Inherit Rotation. In Pose Mode open Bone Constraints to edit the rule stack and the Standard IK target, pole, chain, weights, Use Tail and Use Location. Joint limits remain under Bone. Copy Constraints appends ordinary stack rules only. Save and reopen to preserve settings.
++
++Scope covers BMS Standard IK and the existing mobile bone rule types. Separate iTaSC, full Blender motion path tools and all scale inheritance modes are outside this build. Nonuniform scale and shear can differ from desktop Blender. Tests cover the model and reference behavior, not physical touchscreen interaction.
+diff -urN before1718/tools/check_rig1718.py current/tools/check_rig1718.py
+--- before1718/tools/check_rig1718.py	1970-01-01 00:00:00.000000000 +0000
++++ current/tools/check_rig1718.py	2026-12-29 12:48:16.435566845 +0000
+@@ -0,0 +1,23 @@
++import bpy
++assert bpy.app.version[:2]==(4,3)
++bpy.ops.wm.read_factory_settings(use_empty=True)
++bpy.ops.object.armature_add()
++arm=bpy.context.object
++bone=arm.pose.bones[0]
++assert bone.bone.use_inherit_rotation and bone.bone.use_local_location
++bone.location.x=2
++bpy.context.view_layer.update()
++assert abs(bone.matrix.translation.x-2)<1e-5
++arm.data.pose_position='REST'
++bpy.context.view_layer.update()
++assert bone.matrix.translation.length<1e-5
++arm.data.pose_position='POSE'
++bpy.context.view_layer.update()
++assert abs(bone.matrix.translation.x-2)<1e-5
++ik=bone.constraints.new('IK')
++assert ik.use_tail and ik.use_location and not ik.use_rotation
++ik.use_tail=False
++ik.use_location=False
++ik.use_rotation=True
++assert ik.use_rotation and not ik.use_tail and not ik.use_location
++print("Blender 4.3 rig pose, rest, IK and relationship defaults verified")
