@@ -24,15 +24,15 @@ diff -urN before29/app/build.gradle.kts current/app/build.gradle.kts
      }
 diff -urN before29/app/src/main/assets/physics28.py current/app/src/main/assets/physics28.py
 --- before29/app/src/main/assets/physics28.py	2026-12-29 14:30:24.300392585 +0000
-+++ current/app/src/main/assets/physics28.py	2026-12-29 15:25:03.844494249 +0000
++++ current/app/src/main/assets/physics28.py	2026-12-29 15:37:13.828309252 +0000
 @@ -92,6 +92,31 @@
      canvas=None
      for d in rec["mods"]:
          kind=d["type"]
 +        if kind=="FLUID":
 +            mod=o.modifiers.new(d["name"],"FLUID")
++            mod.show_viewport=False
 +            mod.fluid_type=["DOMAIN","FLOW","EFFECTOR"][int(d["role"])]
-+            bpy.context.view_layer.update()
 +            if mod.fluid_type=="DOMAIN":
 +                domain=mod.domain_settings
 +                domain.domain_type="GAS" if d["kind"] else "LIQUID"
@@ -57,6 +57,15 @@ diff -urN before29/app/src/main/assets/physics28.py current/app/src/main/assets/
          if kind=="DYNAMIC_PAINT":
              brush=objects.get(d["ref"])
              if brush is None or brush==o:
+@@ -159,3 +184,8 @@
+     w.point_cache.frame_start,w.point_cache.frame_end=data["frames"]
+ scene.frame_set(scene.frame_start)
+ bpy.context.view_layer.update()
++# Enable only after all domain, flow and cache settings are in place.
++for obj in objects.values():
++    for modifier in obj.modifiers:
++        if modifier.type=="FLUID":
++            modifier.show_viewport=True
 diff -urN before29/app/src/main/java/com/bms/studio/core/Fluid29.kt current/app/src/main/java/com/bms/studio/core/Fluid29.kt
 --- before29/app/src/main/java/com/bms/studio/core/Fluid29.kt	1970-01-01 00:00:00.000000000 +0000
 +++ current/app/src/main/java/com/bms/studio/core/Fluid29.kt	2026-12-29 15:25:03.815164279 +0000
@@ -460,11 +469,16 @@ diff -urN before29/docs/Properties-Phase29.md current/docs/Properties-Phase29.md
 +Mobile preview uses particles and surface reconstruction up to 40 divisions and 250 frames. Fire uses fuel decay and surface vertex colors. Inflow recycles samples and Outflow masks density. Animated sources use current-frame bounds. No Mantaflow, physically based combustion, foam or spray on Android. Cache is limited to 24 MB and ZIP to 48 MB. Scene Physics export transfers fluid settings to Blender 4.3 for a separate desktop bake. The preview source is not exported.
 diff -urN before29/tools/check_fluid29.py current/tools/check_fluid29.py
 --- before29/tools/check_fluid29.py	1970-01-01 00:00:00.000000000 +0000
-+++ current/tools/check_fluid29.py	2026-12-29 15:25:35.128816758 +0000
-@@ -0,0 +1,11 @@
++++ current/tools/check_fluid29.py	2026-12-29 15:37:13.831637582 +0000
+@@ -0,0 +1,16 @@
 +import bpy,runpy
 +assert bpy.app.version[:2]==(4,3)
 +sc=runpy.run_path("app/build/fluid29.py")["scene"]
++for o in sc.objects:
++    for m in o.modifiers:
++        if m.type=="FLUID":
++            assert m.show_viewport
++            m.show_viewport=False
 +mods={m.fluid_type:m for o in sc.objects for m in o.modifiers if m.type=="FLUID"}
 +domain=mods["DOMAIN"].domain_settings
 +assert domain.domain_type=="GAS" and domain.cache_type=="MODULAR"
